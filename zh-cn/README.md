@@ -66,7 +66,7 @@ F10 → 语言 → 简体中文                    # 游戏内，立即生效
 | 正文 / 弱化 / 数值 | `#D6DCE6` / `#808A98` / `#92D2FF` | `Tone::Text` / `Dim` / `Value` |
 | 分隔线 | `#2E3646` | `RULE` |
 | ASCII 字形 | 上游自绘 5×9 点阵，Scale2x 放大到 10×18 | `crates/larp-gpu/src/overlay/font.rs` |
-| 中文字形 | GDI 微软雅黑，拉满 24×18 的格子 | 上游 `rasterize_unicode` |
+| 中文字形 | GDI 微软雅黑 20px，**保持原始比例**，居中于 24×18 的格子（不拉伸） | 上游 `windows_gdi::rasterize`：`CreateFontW` 宽度参数给 0，再用 `GetTextExtentPoint32W` 居中 |
 | 交互 | `↑↓` 移动、`Enter` 确认、`Esc` 关闭，底部一行键位提示 | `menu.hints.browse` |
 
 三页：

@@ -143,13 +143,17 @@ namespace LarpZhLauncher
         static readonly Dictionary<string, Bitmap> Cache = new Dictionary<string, Bitmap>();
         static Font _cjkFont;
 
+        /// <summary>
+        /// 中文字体的高度取 18 像素（和 ASCII 点阵一样高）。上游用 CreateFontW(-18, 0, ...)，
+        /// 宽度参数给 0 表示保持字体原始比例，绝不拉伸。
+        /// </summary>
         static Font CjkFont
         {
             get
             {
                 if (_cjkFont == null)
                 {
-                    _cjkFont = new Font("Microsoft YaHei UI", 17f * Ui.S, FontStyle.Regular, GraphicsUnit.Pixel);
+                    _cjkFont = new Font("Microsoft YaHei UI", 20f * Ui.S, FontStyle.Regular, GraphicsUnit.Pixel);
                 }
                 return _cjkFont;
             }
@@ -214,38 +218,16 @@ namespace LarpZhLauncher
         }
 
         /// <summary>
-        /// 中文：先用 GDI 雅黑按自然大小画进一张临时位图，再拉满整个格子（两格 24x18）。
-        /// 上游是按固定字宽的 GDI 单元格渲染（rasterize(c, 24, 18)），字形被横向撑满；
-        /// 不这么做的话中文会显得又窄又散，和游戏里对不上。
+        /// 中文：GDI 雅黑，原始比例，在整格里水平+垂直居中（上游 windows_gdi::rasterize 的做法：
+        /// lfWidth = 0 保持比例，再用 GetTextExtentPoint32W 算居中位置）。
+        /// 千万不要把字形拉伸到格子宽度——那样中文会被压扁，横向宽、纵向矮。
         /// </summary>
         static void DrawCjk(Graphics g, Color color, char c, int column, int cells)
         {
-            int cellWidth = Ui.Px(cells * Ui.CellW);
-            int cellHeight = Ui.Px(Ui.GlyphH);
-
-            Size natural;
-            using (Graphics measure = Graphics.FromHwnd(IntPtr.Zero))
-            {
-                natural = TextRenderer.MeasureText(measure, c.ToString(), CjkFont,
-                    new Size(int.MaxValue, cellHeight),
-                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-            }
-            if (natural.Width <= 0 || natural.Height <= 0) return;
-
-            int height = Math.Max(natural.Height, cellHeight);
-            using (var glyph = new Bitmap(natural.Width, height, PixelFormat.Format32bppPArgb))
-            {
-                using (Graphics scratch = Graphics.FromImage(glyph))
-                {
-                    scratch.Clear(Color.Transparent);
-                    scratch.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    TextRenderer.DrawText(scratch, c.ToString(), CjkFont,
-                        new Rectangle(0, 0, natural.Width, height), color,
-                        TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
-                        TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                }
-                g.DrawImage(glyph, new Rectangle(Ui.Px(column * Ui.CellW), 0, cellWidth, cellHeight));
-            }
+            var cell = new Rectangle(Ui.Px(column * Ui.CellW), 0, Ui.Px(cells * Ui.CellW), Ui.Px(Ui.GlyphH));
+            TextRenderer.DrawText(g, c.ToString(), CjkFont, cell, color,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
     }
 
