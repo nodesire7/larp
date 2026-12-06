@@ -10,7 +10,7 @@
 | **汉化 / 整合** | **A-FEI-** |
 | **资源网盘** | **[GBTGame 网盘 — pan.gbtgame.me](https://pan.gbtgame.me)**（[二维码](assets/gbtgame-qr.png)） |
 | **上游项目** | [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp)（原版 `larp` / VIctory 分支） |
-| **本分支** | `zh-cn`，基于上游 `v1.1.9`（`main` @ `7643ba7`） |
+| **本分支** | `zh-cn`，基于上游 `v1.1.11`（`main` @ `0ef11a7`） |
 | **许可** | GPL-3.0-or-later |
 
 > ⚠️ **本仓库不含任何游戏文件。** 你需要自己拥有游戏本体（解包后含 `game_scarlett_master.exe` 的目录）。本汉化只提供中文启动器、中文文档和打包工具，不提供游戏资源。
@@ -231,7 +231,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\check-locales.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\launcher\build.ps1
 
 # 4) 官方 FULL 包 + 汉化 → 可直接发网盘的 ZIP
-powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\package-zh.ps1 -ReleaseZip D:\larp-v1.1.9-windows-nvidia-FULL.zip
+powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\package-zh.ps1 -ReleaseZip D:\larp-v1.1.11-windows-nvidia-FULL.zip
 ```
 
 `.github/workflows/zh-cn-sync.yml` 会**每周自动**把 `upstream/main` 合进 `zh-cn` 分支（需要在 fork 的 Actions 页面启用一次）。细节见 [MAINTAINING.md](MAINTAINING.md)。

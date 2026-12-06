@@ -57,7 +57,7 @@ namespace LarpZhLauncher
         public const string Version = "1.3.0";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
-        public const string LocalizedBaseline = "v1.1.9";
+        public const string LocalizedBaseline = "v1.1.11";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }

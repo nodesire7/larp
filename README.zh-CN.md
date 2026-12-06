@@ -11,7 +11,7 @@
 | **资源网盘** | **[GBTGame 网盘 — pan.gbtgame.me](https://pan.gbtgame.me)** |
 | **上游项目** | [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp)（GPL-3.0-or-later） |
 | **汉化所在分支** | `zh-cn`（本 fork 的默认分支）／ 目录 [`zh-cn/`](zh-cn/)、[`tools/launcher/`](tools/launcher/) |
-| **基线版本** | 上游 `v1.1.9`（`main` @ `7643ba7`） |
+| **基线版本** | 上游 `v1.1.11`（`main` @ `0ef11a7`） |
 
 > ⚠️ **本仓库不含任何游戏文件。** 游戏必须自备（解包后含 `game_scarlett_master.exe` 的目录）。与游戏开发商、发行商无关。请支持正版。
 
@@ -65,7 +65,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\check-locales.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\launcher\build.ps1
 
 # 官方 FULL 包 + 汉化 → 可发布的 ZIP
-powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\package-zh.ps1 -ReleaseZip D:\larp-v1.1.9-windows-nvidia-FULL.zip
+powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\package-zh.ps1 -ReleaseZip D:\larp-v1.1.11-windows-nvidia-FULL.zip
 ```
 
 ---

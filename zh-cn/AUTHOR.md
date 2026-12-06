@@ -13,7 +13,7 @@
 | **资源网盘** | **[GBTGame 网盘 — pan.gbtgame.me](https://pan.gbtgame.me)** |
 | **GitHub** | [nodesire7/larp](https://github.com/nodesire7/larp)（分支 `zh-cn`） |
 | **上游项目** | [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) |
-| **基线版本** | 上游 `v1.1.9`（`main` @ `7643ba7`） |
+| **基线版本** | 上游 `v1.1.11`（`main` @ `0ef11a7`） |
 | **许可** | GPL-3.0-or-later |
 
 ## 我做了什么
