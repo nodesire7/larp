@@ -40,8 +40,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.2.2.0")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
+[assembly: AssemblyVersion("1.2.3.0")]
+[assembly: AssemblyFileVersion("1.2.3.0")]
 
 namespace LarpZhLauncher
 {
@@ -53,7 +53,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.2.2";
+        public const string Version = "1.2.3";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }
@@ -1570,6 +1570,43 @@ namespace LarpZhLauncher
             Rebuild();
         }
 
+        /// <summary>先画一页"处理中"，让用户知道窗口还活着（UAC 可能要等一会儿）。</summary>
+        void ShowBusy(string title, string body)
+        {
+            var dialog = new DialogPage();
+            dialog.Mode = "message";
+            dialog.Title = title;
+            dialog.Body.Add(body);
+            _previousDialog = null;
+            _dialog = dialog;
+            _cursor = -1;
+            Rebuild();
+            Application.DoEvents();
+        }
+
+        /// <summary>显示结果页；Esc 直接关掉这一页（不回到"处理中"）。</summary>
+        void ShowResult(string title, string body)
+        {
+            var dialog = new DialogPage();
+            dialog.Mode = "message";
+            dialog.Title = title;
+            foreach (string line in body.Replace("\r\n", "\n").Split('\n'))
+            {
+                if (line.Length > 0) dialog.Body.Add(line);
+            }
+            _previousDialog = null;
+            _dialog = dialog;
+            _cursor = -1;
+            Rebuild();
+        }
+
+        /// <summary>提权后的独立进程用：不开主菜单，直接显示一页结果。</summary>
+        public void ShowResultPage(string title, string body)
+        {
+            if (_larpRoot == null) _larpRoot = Paths.FindLarpRoot();
+            ShowResult(title, body);
+        }
+
         void ShowHeapDialog()
         {
             if (_larpRoot == null) { ShowMessage("修复 NVIDIA 着色器堆", "还没找到 Larp 运行时（bin 目录里的 larp.exe）。"); return; }
@@ -1638,19 +1675,45 @@ namespace LarpZhLauncher
         }
 
         /// <summary>需要管理员权限：重新拉起自己（带 --task），当前窗口关掉。</summary>
+        /// <summary>
+        /// 需要管理员权限的步骤：拉起一个**无界面**的自身副本（--task --quiet），它做完写结果文件就退出，
+        /// 这里读回结果显示。这样不会出现第二个可见窗口（之前就是在这里"套娃"的）。
+        /// </summary>
         void RequestElevation(string task, int mb, bool add)
         {
-            string arguments = "--task " + task + " --root \"" + (_larpRoot ?? "") + "\""
+            string title = task == "nvheap" ? "修复 NVIDIA 着色器堆" : "Defender 白名单";
+            string resultFile = Path.Combine(Path.GetTempPath(), "larp-elevated.txt");
+            try { if (File.Exists(resultFile)) File.Delete(resultFile); } catch { }
+
+            string arguments = "--task " + task + " --quiet --result \"" + resultFile + "\""
+                + " --root \"" + (_larpRoot ?? "") + "\""
                 + (task == "nvheap" ? " --mb " + mb : (add ? " --add" : " --remove"));
-            if (Elevation.Relaunch(arguments))
+
+            ShowBusy(title, "正在请求管理员权限，请在系统弹窗里选择「是」。");
+
+            try
             {
-                // 不要关掉这个窗口：用户看到窗口消失会以为"按钮没用"。
-                // 提权后的新窗口会自己做这一步，这里只提示一下。
-                ShowMessage("已请求管理员权限",
-                    "系统会弹出 UAC 确认框，请选择「是」。\n确认后新开的窗口会完成这一步并显示结果。");
+                var psi = new ProcessStartInfo(Application.ExecutablePath, arguments);
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                using (Process process = Process.Start(psi))
+                {
+                    if (process != null) process.WaitForExit();
+                }
+            }
+            catch
+            {
+                ShowResult(title, "已取消：没有取得管理员权限。\n可以右键本程序，选择「以管理员身份运行」再做这一步。");
                 return;
             }
-            ShowMessage("需要管理员权限", "提权被取消或失败。可以右键本程序，选择「以管理员身份运行」再做这一步。");
+
+            string text;
+            try
+            {
+                text = File.Exists(resultFile) ? File.ReadAllText(resultFile, Encoding.UTF8) : "（没有收到结果）";
+            }
+            catch (Exception ex) { text = ex.Message; }
+            ShowResult(title, text.Trim());
         }
 
         /// <summary>提权后的子进程用：直接执行任务，结果用面板消息显示。</summary>
@@ -1672,18 +1735,17 @@ namespace LarpZhLauncher
 
         void ExecuteHeap(int mb)
         {
-            var dialog = new DialogPage();
-            dialog.Mode = "message";
-            dialog.Title = "修复 NVIDIA 着色器堆";
-            if (_larpRoot == null)
-            {
-                dialog.Body.Add("找不到 Larp 运行时。");
-                OpenDialog(dialog);
-                return;
-            }
+            ShowBusy("修复 NVIDIA 着色器堆", "正在设置着色器堆，请稍候…");
+            ShowResult("修复 NVIDIA 着色器堆", RunHeapCore(_larpRoot, mb));
+        }
 
-            var psi = new ProcessStartInfo(Path.Combine(_larpRoot, "bin", AppInfo.LarpExe), "nv-profile --mb " + mb);
-            psi.WorkingDirectory = _larpRoot;
+        /// <summary>真正设置着色器堆，返回给界面显示的文字（父窗口与提权子进程共用）。</summary>
+        internal static string RunHeapCore(string root, int mb)
+        {
+            if (root == null || !Paths.IsLarpRoot(root)) return "找不到 Larp 运行时。";
+
+            var psi = new ProcessStartInfo(Path.Combine(root, "bin", AppInfo.LarpExe), "nv-profile --mb " + mb);
+            psi.WorkingDirectory = root;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardOutput = true;
@@ -1702,20 +1764,22 @@ namespace LarpZhLauncher
             }
             catch (Exception ex) { output = ex.Message; }
 
-            dialog.Body.Add(code == 0
+            string head = code == 0
                 ? "已请求 " + mb + " MiB，游戏下次启动生效。"
-                : "设置失败（退出码 " + code + "）。请确认是 NVIDIA 显卡且驱动为最新。");
-            if (output.Length > 0) dialog.Body.Add("larp.exe 输出：" + output);
-            OpenDialog(dialog);
+                : "设置失败（退出码 " + code + "）。请确认是 NVIDIA 显卡且驱动为最新。";
+            return output.Length > 0 ? head + "\n\n" + output : head;
         }
 
         void ExecuteDefender(bool add)
         {
-            var dialog = new DialogPage();
-            dialog.Mode = "message";
-            dialog.Title = "Defender 白名单";
+            ShowBusy("Defender 白名单", add ? "正在添加排除项…" : "正在移除排除项…");
+            ShowResult("Defender 白名单", RunDefenderCore(_larpRoot, add));
+        }
 
-            string pipelines = _larpRoot == null ? "" : Path.Combine(_larpRoot, "cache", "pipelines");
+        /// <summary>真正增删 Defender 排除项，返回文字。</summary>
+        internal static string RunDefenderCore(string root, bool add)
+        {
+            string pipelines = root == null ? "" : Path.Combine(root, "cache", "pipelines");
             string custom = Environment.GetEnvironmentVariable("LARP_PIPELINE_CACHE_DIR");
             if (!string.IsNullOrEmpty(custom)) pipelines = custom;
 
@@ -1742,11 +1806,10 @@ namespace LarpZhLauncher
             }
             catch (Exception ex) { output = ex.Message; }
 
-            dialog.Body.Add(code == 0
-                ? (add ? "已添加排除项。" : "已移除排除项。")
-                : "操作失败（退出码 " + code + "）。");
-            if (output.Length > 0) dialog.Body.Add(output);
-            OpenDialog(dialog);
+            string head = code == 0
+                ? (add ? "已添加排除项：\n" + pipelines : "已移除排除项：\n" + pipelines)
+                : "操作失败（退出码 " + code + "）。";
+            return output.Length > 0 ? head + "\n\n" + output : head;
         }
 
         // ------------------------------------------------------------ 文件夹浏览器
@@ -2006,7 +2069,12 @@ namespace LarpZhLauncher
 
             if (args.Length > 0)
             {
-                if (args[0] == "--task") { RunTask(args); return; }
+                if (args[0] == "--task")
+                {
+                    if (Array.IndexOf(args, "--quiet") >= 0) RunQuietTask(args);
+                    else RunTask(args);
+                    return;
+                }
                 if (args[0] == "--selftest") { SelfTest(args.Length > 1 ? args[1] : null); return; }
                 if (args[0] == "--metrics")
                 {
@@ -2041,15 +2109,48 @@ namespace LarpZhLauncher
             Application.SetCompatibleTextRenderingDefault(false);
 
             string task = args.Length > 1 ? args[1] : "";
+            string root = ArgValue(args, "--root");
+            if (string.IsNullOrEmpty(root) || !Paths.IsLarpRoot(root)) root = Paths.FindLarpRoot();
+
             int mb = 0;
             string raw = ArgValue(args, "--mb");
             if (raw != null) int.TryParse(raw, out mb);
             bool add = Array.IndexOf(args, "--add") >= 0;
             bool remove = Array.IndexOf(args, "--remove") >= 0;
 
+            string title = task == "nvheap" ? "修复 NVIDIA 着色器堆" : "Defender 白名单";
+            string text = task == "nvheap"
+                ? LauncherForm.RunHeapCore(root, mb)
+                : LauncherForm.RunDefenderCore(root, add || !remove);
+
             var form = new LauncherForm(Page.Main);
-            form.RunTask(task, mb, add || !remove);
+            form.ShowResultPage(title, text);
             Application.Run(form);
+        }
+
+        /// <summary>提权子进程的静默模式：做事、写结果、退出，不建任何窗口。</summary>
+        static void RunQuietTask(string[] args)
+        {
+            string task = args.Length > 1 ? args[1] : "";
+            string root = ArgValue(args, "--root");
+            if (string.IsNullOrEmpty(root) || !Paths.IsLarpRoot(root)) root = Paths.FindLarpRoot();
+
+            int mb = 0;
+            string raw = ArgValue(args, "--mb");
+            if (raw != null) int.TryParse(raw, out mb);
+            bool add = Array.IndexOf(args, "--add") >= 0;
+            bool remove = Array.IndexOf(args, "--remove") >= 0;
+
+            string text = task == "nvheap"
+                ? LauncherForm.RunHeapCore(root, mb)
+                : LauncherForm.RunDefenderCore(root, add || !remove);
+
+            string resultFile = ArgValue(args, "--result");
+            if (!string.IsNullOrEmpty(resultFile))
+            {
+                try { File.WriteAllText(resultFile, text, new UTF8Encoding(false)); } catch { }
+            }
+            Environment.Exit(0);
         }
 
         static void SelfTest(string outFile)
