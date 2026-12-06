@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.2.4.0")]
-[assembly: AssemblyFileVersion("1.2.4.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,10 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.2.4";
+        public const string Version = "1.3.0";
+
+        /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
+        public const string LocalizedBaseline = "v1.1.9";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }
@@ -916,7 +919,7 @@ namespace LarpZhLauncher
         }
     }
 
-    internal enum Page { Main, Log, About }
+    internal enum Page { Main, Log, About, Update }
 
     /// <summary>
     /// 面板内的对话框。和主菜单共用一套 Row、配色和按键，所以弹窗不会突然变成系统样式。
@@ -948,6 +951,10 @@ namespace LarpZhLauncher
         bool _pendingAdd;
         int _cursor;             // 当前高亮的动作行
         int _logOffset;          // 日志页向上滚动的行数
+        UpstreamRelease _latest; // 上游最新发行版
+        Endpoint _bestEndpoint;  // 测速胜出的下载源
+        string _updateNote = "未检查";
+        bool _updateBusy;
         string _status = "准备就绪";
         Color _statusTone = Ui.Dim;
 
@@ -1008,6 +1015,7 @@ namespace LarpZhLauncher
             if (_dialog != null) BuildDialogPage();
             else if (_page == Page.Log) BuildLogPage();
             else if (_page == Page.About) BuildAboutPage();
+            else if (_page == Page.Update) BuildUpdatePage();
             else BuildMainPage();
 
             int height = Ui.Px(Ui.Border) + Ui.Px(Ui.Margin);
@@ -1088,6 +1096,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("运行日志", _process == null ? "" : "运行中", "log"));
             _rows.Add(Row.Item("导出运行日志", "写入 logs 目录", "export"));
+            _rows.Add(Row.Item("版本与更新", "对齐上游开源版本", "update"));
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
 
@@ -1356,6 +1365,167 @@ namespace LarpZhLauncher
             _rows.Add(Row.Hint("本程序不含任何游戏文件   Esc 返回"));
             _status = "";
             _statusTone = Ui.Dim;
+        }
+
+        // ------------------------------------------------------------ 版本与更新
+
+        void BuildUpdatePage()
+        {
+            string channel;
+            string current = Updater.CurrentVersion(_larpRoot, out channel);
+
+            _rows.Add(Row.Title("版本与更新"));
+            _rows.Add(Row.Info("当前运行时", current.Length > 0 ? current + "  " + channel : "（读不到 BUILD.txt）"));
+            if (_latest == null)
+            {
+                _rows.Add(Row.Info("上游最新", _updateBusy ? "检查中…" : "（点下面的「检查更新」）"));
+            }
+            else
+            {
+                _rows.Add(Row.Info("上游最新", _latest.Tag + "  [" + (_latest.Stable ? "Stable" : "Test") + "]  " + _latest.ChannelName));
+            }
+            _rows.Add(Row.Info("状态", _updateNote));
+            _rows.Add(Row.Info("启动器", "v" + AppInfo.Version));
+            bool newer = current.Length > 0
+                && Updater.CompareVersion(current.TrimStart('v', 'V'), AppInfo.LocalizedBaseline.TrimStart('v')) > 0;
+            _rows.Add(Row.Info("汉化基线", AppInfo.LocalizedBaseline + (newer ? "  （运行时已更新，文档可能滞后）" : "")));
+            _rows.Add(Row.Info("下载源", _bestEndpoint == null
+                ? "官方 + 5 个代理，自动测速取最快"
+                : _bestEndpoint.Name + "  " + _bestEndpoint.ElapsedMs + " ms"));
+            _rows.Add(Row.Line());
+            _rows.Add(Row.Item("检查更新（自动测速）", _updateBusy ? "进行中" : "", "update-check"));
+            _rows.Add(Row.Item("下载并更新到最新版", _latest == null ? "先检查" : "", "update-apply"));
+            _rows.Add(Row.Item("打开 Releases 页面", "浏览器", "update-page"));
+            _rows.Add(Row.Hint("↑↓ 选择   Enter 执行   Esc 返回"));
+
+            _status = _updateBusy ? "进行中…" : "";
+            _statusTone = _updateBusy ? Ui.Later : Ui.Dim;
+        }
+
+        /// <summary>测速 + 拉 atom + 比对版本，全在后台线程，完成后回主线程刷新。</summary>
+        void StartUpdateCheck()
+        {
+            if (_updateBusy) return;
+            _updateBusy = true;
+            _updateNote = "正在测速（官方 + 5 个代理）…";
+            _latest = null;
+            _bestEndpoint = null;
+            Rebuild();
+
+            string root = _larpRoot;
+            var worker = new System.Threading.Thread(delegate()
+            {
+                Endpoint best = null;
+                UpstreamRelease latest = null;
+                string note;
+                try
+                {
+                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
+                    best = Updater.SpeedTest(endpoints, 8000);
+                    if (best == null)
+                    {
+                        note = "所有下载源都不可达，可稍后重试";
+                    }
+                    else
+                    {
+                        string channel;
+                        string current = Updater.CurrentVersion(root, out channel);
+                        bool amd = channel.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
+                        List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
+                        latest = Updater.Newest(releases, amd, linux);
+                        if (latest == null) note = "没有找到匹配当前渠道的发行版";
+                        else if (current.Length == 0) note = "已获取最新版";
+                        else if (Updater.CompareVersion(latest.Version, current.TrimStart('v', 'V')) > 0)
+                            note = "有更新：可升到 " + latest.Tag;
+                        else note = "已是最新";
+                    }
+                }
+                catch (Exception ex) { note = "检查失败：" + ex.Message; }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    _bestEndpoint = best;
+                    _latest = latest;
+                    _updateNote = note;
+                    Rebuild();
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        /// <summary>下载 UPDATE 包并覆盖（不碰 cache/data/zh-cn）。</summary>
+        void ApplyUpdate()
+        {
+            if (_updateBusy) return;
+            if (_latest == null) { ShowMessage("更新", "先点一次「检查更新」，确认有新版后再更新。"); return; }
+
+            string channel;
+            string current = Updater.CurrentVersion(_larpRoot, out channel);
+            if (current.Length > 0 && Updater.CompareVersion(_latest.Version, current.TrimStart('v', 'V')) <= 0)
+            {
+                ShowMessage("更新", "当前已经是 " + current + "，不需要更新。");
+                return;
+            }
+            if (Process.GetProcessesByName("larp").Length > 0
+                || Process.GetProcessesByName("game_scarlett_master").Length > 0)
+            {
+                ShowMessage("更新", "游戏正在运行。\n先退出游戏再更新，否则文件占用会写不进去。");
+                return;
+            }
+
+            _updateBusy = true;
+            _updateNote = "正在下载…";
+            Rebuild();
+
+            string root = _larpRoot;
+            Endpoint endpoint = _bestEndpoint;
+            UpstreamRelease target = _latest;
+            var worker = new System.Threading.Thread(delegate()
+            {
+                string result;
+                int lastPercent = -1;
+                try
+                {
+                    string file = Path.Combine(root, "update", target.UpdateAssetName);
+                    Updater.Download(endpoint, target.UpdateUrl, file, 180000, delegate(long done, long total)
+                    {
+                        if (total <= 0) return;
+                        int percent = (int)(done * 100 / total);
+                        if (percent == lastPercent) return;
+                        lastPercent = percent;
+                        BeginInvoke(new Action(delegate()
+                        {
+                            _updateNote = "正在下载 " + percent + "%";
+                            if (_page == Page.Update) Rebuild();
+                        }));
+                    });
+
+                    result = "已下载 " + Math.Round(new FileInfo(file).Length / 1048576.0, 1) + " MB\n";
+                    result += Updater.ApplyZip(file, root);
+                    try { File.Delete(file); } catch { }
+                    string afterChannel;
+                    string after = Updater.CurrentVersion(root, out afterChannel);
+                    result += "\n\n当前运行时：" + after + " " + afterChannel;
+                }
+                catch (Exception ex)
+                {
+                    result = "更新失败：" + ex.Message;
+                }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    _updateNote = "更新结束";
+                    _latest = null;
+                    Rebuild();
+                    ShowResult("更新", result);
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
         }
 
         void ClampCursor()
@@ -1728,6 +1898,14 @@ namespace LarpZhLauncher
                 case "defender": ShowDefenderDialog(); break;
                 case "log": _page = Page.Log; Rebuild(); break;
                 case "export": ExportLog(); break;
+                case "update":
+                    _page = Page.Update;
+                    Rebuild();
+                    if (_latest == null) StartUpdateCheck();
+                    break;
+                case "update-check": StartUpdateCheck(); break;
+                case "update-apply": ApplyUpdate(); break;
+                case "update-page": Shell(Updater.ReleasesPage); break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
                 case "about": _page = Page.About; Rebuild(); break;
             }
@@ -2287,6 +2465,8 @@ namespace LarpZhLauncher
                     return;
                 }
                 if (args[0] == "--selftest") { SelfTest(args.Length > 1 ? args[1] : null); return; }
+                if (args[0] == "--check-update") { CheckUpdate(args.Length > 1 ? args[1] : null); return; }
+                if (args[0] == "--update-now") { UpdateNow(args.Length > 1 ? args[1] : null); return; }
                 if (args[0] == "--metrics")
                 {
                     string target = args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "larp-metrics.txt");
@@ -2362,6 +2542,106 @@ namespace LarpZhLauncher
                 try { File.WriteAllText(resultFile, text, new UTF8Encoding(false)); } catch { }
             }
             Environment.Exit(0);
+        }
+
+        /// <summary>命令行：检查上游版本（测速 + 解析 atom），把结果写到文件。</summary>
+        static void CheckUpdate(string outFile)
+        {
+            var report = new StringBuilder();
+            string root = Paths.FindLarpRoot();
+            string channel;
+            string current = Updater.CurrentVersion(root, out channel);
+
+            report.AppendLine("root=" + (root ?? "(not found)"));
+            report.AppendLine("current=" + (current.Length > 0 ? current : "(unknown)") + " [" + channel + "]");
+
+            List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
+            Endpoint best = Updater.SpeedTest(endpoints, 8000);
+            foreach (Endpoint endpoint in endpoints)
+            {
+                report.AppendLine("  " + endpoint.Name.PadRight(20) + " " +
+                    (endpoint.Ok ? endpoint.ElapsedMs + " ms" : "失败: " + endpoint.Error));
+            }
+            report.AppendLine("best=" + (best == null ? "(none)" : best.Name + " " + best.ElapsedMs + " ms"));
+
+            if (best != null)
+            {
+                bool amd = channel.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
+                try
+                {
+                    List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
+                    UpstreamRelease newest = Updater.Newest(releases, amd, linux);
+                    report.AppendLine("releases=" + releases.Count);
+                    report.AppendLine("track=" + (linux ? "linux" : (amd ? "amd" : "nvidia/stable")));
+                    report.AppendLine("newest=" + (newest == null ? "(none)" : newest.Tag + " | " + newest.Title));
+                    if (newest != null)
+                    {
+                        report.AppendLine("asset=" + newest.UpdateAssetName);
+                        report.AppendLine("url=" + newest.UpdateUrl);
+                        if (current.Length > 0)
+                            report.AppendLine("compare=" + Updater.CompareVersion(newest.Version, current.TrimStart('v', 'V')));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    report.AppendLine("fetch-error=" + ex.Message);
+                }
+            }
+
+            string content = report.ToString();
+            string target = string.IsNullOrEmpty(outFile) ? Path.Combine(Path.GetTempPath(), "larp-update-check.txt") : outFile;
+            File.WriteAllText(target, content, new UTF8Encoding(false));
+        }
+
+        /// <summary>命令行：真的执行一次更新（下载 UPDATE 包并覆盖），把过程写到文件。</summary>
+        static void UpdateNow(string outFile)
+        {
+            var report = new StringBuilder();
+            string root = Paths.FindLarpRoot();
+            string channel;
+            string current = Updater.CurrentVersion(root, out channel);
+            report.AppendLine("root=" + (root ?? "(not found)"));
+            report.AppendLine("current=" + current + " [" + channel + "]");
+            if (root == null) { report.AppendLine("error=no larp root"); WriteReport(report, outFile); return; }
+
+            List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
+            Endpoint best = Updater.SpeedTest(endpoints, 8000);
+            report.AppendLine("best=" + (best == null ? "(none)" : best.Name + " " + best.ElapsedMs + " ms"));
+            if (best == null) { report.AppendLine("error=no reachable endpoint"); WriteReport(report, outFile); return; }
+
+            bool amd = channel.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
+            List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
+            UpstreamRelease newest = Updater.Newest(releases, amd, linux);
+            if (newest == null) { report.AppendLine("error=no matching release"); WriteReport(report, outFile); return; }
+            report.AppendLine("newest=" + newest.Tag);
+
+            if (current.Length > 0 && Updater.CompareVersion(newest.Version, current.TrimStart('v', 'V')) <= 0)
+            {
+                report.AppendLine("result=already latest");
+                WriteReport(report, outFile);
+                return;
+            }
+
+            string file = Path.Combine(root, "update", newest.UpdateAssetName);
+            Updater.Download(best, newest.UpdateUrl, file, 120000, null);
+            report.AppendLine("downloaded=" + new FileInfo(file).Length + " bytes -> " + file);
+
+            string notes = Updater.ApplyZip(file, root);
+            report.AppendLine("applied=" + notes.Replace("\n", " | "));
+
+            string afterChannel;
+            string after = Updater.CurrentVersion(root, out afterChannel);
+            report.AppendLine("after=" + after + " [" + afterChannel + "]");
+            report.AppendLine("result=ok");
+            WriteReport(report, outFile);
+        }
+
+        static void WriteReport(StringBuilder report, string outFile)
+        {
+            string target = string.IsNullOrEmpty(outFile) ? Path.Combine(Path.GetTempPath(), "larp-update.txt") : outFile;
+            File.WriteAllText(target, report.ToString(), new UTF8Encoding(false));
         }
 
         static void SelfTest(string outFile)

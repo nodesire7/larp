@@ -20,11 +20,12 @@ $here = $PSScriptRoot
 $repo = Split-Path -Parent (Split-Path -Parent $here)
 $source = Join-Path $here 'Launcher.cs'
 $fontSource = Join-Path $here 'Font5x9.cs'
+$updaterSource = Join-Path $here 'Updater.cs'
 $icon = Join-Path $here 'app.ico'
 $qr = Join-Path $repo 'zh-cn\assets\gbtgame-qr.png'
 $out = Join-Path $here 'bin\GTA6中文启动器.exe'
 
-foreach ($path in @($source, $fontSource, $icon, $qr)) {
+foreach ($path in @($source, $fontSource, $updaterSource, $icon, $qr)) {
     if (-not (Test-Path -LiteralPath $path)) {
         Write-Host ('缺少文件：' + $path) -ForegroundColor Red
         exit 1
@@ -63,6 +64,13 @@ $fontBom = ($fontBytes.Length -ge 3 -and $fontBytes[0] -eq 0xEF)
 if ($fontBom) { $fontText = $fontText.TrimStart([char]0xFEFF) }
 [IO.File]::WriteAllText($fontSource, $fontText, (New-Object System.Text.UTF8Encoding($true)))
 
+$updaterBytes = [IO.File]::ReadAllBytes($updaterSource)
+$updaterText = (New-Object System.Text.UTF8Encoding($false)).GetString($updaterBytes)
+$updaterBom = ($updaterBytes.Length -ge 3 -and $updaterBytes[0] -eq 0xEF)
+if ($updaterBom) { $updaterText = $updaterText.TrimStart([char]0xFEFF) }
+$updaterText = ($updaterText -replace "`r`n", "`n") -replace "`n", "`r`n"
+[IO.File]::WriteAllText($updaterSource, $updaterText, (New-Object System.Text.UTF8Encoding($true)))
+
 Write-Host ('编译器：' + $csc) -ForegroundColor Gray
 Write-Host ('源码  ：' + $source) -ForegroundColor Gray
 
@@ -78,8 +86,11 @@ $cscArgs = @(
     '/r:System.dll',
     '/r:System.Drawing.dll',
     '/r:System.Windows.Forms.dll',
+    '/r:System.IO.Compression.dll',
+    '/r:System.IO.Compression.FileSystem.dll',
     $source,
-    $fontSource
+    $fontSource,
+    $updaterSource
 )
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) {
