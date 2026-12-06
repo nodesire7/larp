@@ -40,8 +40,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace LarpZhLauncher
 {
@@ -53,7 +53,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.1.1";
+        public const string Version = "1.2.0";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }
@@ -117,6 +117,41 @@ namespace LarpZhLauncher
             int total = 0;
             foreach (char c in text) total += Cells(c);
             return total;
+        }
+
+        /// <summary>按格数折行，最多 maxLines 行；最后一行放不下时用 ".." 收尾。</summary>
+        public static List<string> Wrap(string text, int cells, int maxLines)
+        {
+            var lines = new List<string>();
+            if (string.IsNullOrEmpty(text) || maxLines <= 0) return lines;
+            if (cells < 4) cells = 4;
+
+            var current = new StringBuilder();
+            int used = 0;
+            int index = 0;
+            while (index < text.Length)
+            {
+                char c = text[index];
+                int width = Cells(c);
+                if (used + width > cells && current.Length > 0)
+                {
+                    lines.Add(current.ToString());
+                    current.Length = 0;
+                    used = 0;
+                    if (lines.Count == maxLines - 1)
+                    {
+                        lines.Add(Fit(text.Substring(index), cells));
+                        return lines;
+                    }
+                    continue;
+                }
+                current.Append(c);
+                used += width;
+                index++;
+            }
+            if (current.Length > 0) lines.Add(current.ToString());
+            if (lines.Count == 0) lines.Add("");
+            return lines;
         }
 
         /// <summary>按格数把文字切成两段（第二段可能是空串），用于把长路径换行显示完整。</summary>
@@ -631,12 +666,7 @@ namespace LarpZhLauncher
                 Process.Start(psi);
                 return true;
             }
-            catch
-            {
-                MessageBox.Show("提权被取消或失败。请右键本程序，选择「以管理员身份运行」。",
-                    AppInfo.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return false;
-            }
+            catch { return false; }
         }
     }
 
@@ -681,6 +711,19 @@ namespace LarpZhLauncher
 
     internal enum Page { Main, Log, About }
 
+    /// <summary>
+    /// 面板内的对话框。和主菜单共用一套 Row、配色和按键，所以弹窗不会突然变成系统样式。
+    /// </summary>
+    internal sealed class DialogPage
+    {
+        public string Mode = "";          // message | heap | defender | folder
+        public string Title = "";
+        public readonly List<string> Body = new List<string>();
+        public string Path = "";
+        public string Purpose = "";       // game | larp
+        public int Page;
+    }
+
     /// <summary>整块画面就是游戏内那套面板：自绘、无系统标题栏、Esc 关闭。</summary>
     internal sealed class LauncherForm : Form
     {
@@ -689,6 +732,12 @@ namespace LarpZhLauncher
         readonly List<Rectangle> _rects = new List<Rectangle>();
 
         Page _page = Page.Main;
+        Page _returnPage = Page.Main;
+        DialogPage _dialog;
+        DialogPage _previousDialog;
+        string _pendingTask;
+        int _pendingMb;
+        bool _pendingAdd;
         int _cursor;             // 当前高亮的动作行
         int _logOffset;          // 日志页向上滚动的行数
         string _status = "准备就绪";
@@ -715,6 +764,8 @@ namespace LarpZhLauncher
             Text = AppInfo.Title;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
+
+            Load += delegate { Detect(); ExecutePendingTask(); };
 
             ResizeWindow();
             Detect();
@@ -746,14 +797,16 @@ namespace LarpZhLauncher
             _rows.Clear();
             _rects.Clear();
 
-            if (_page == Page.Log) BuildLogPage();
+            if (_dialog != null) BuildDialogPage();
+            else if (_page == Page.Log) BuildLogPage();
             else if (_page == Page.About) BuildAboutPage();
             else BuildMainPage();
 
             int height = Ui.Px(Ui.Border) + Ui.Px(Ui.Margin);
             foreach (Row row in _rows) height += Ui.Px(row.HeightPx);
-            if (ClientSize.Height != Math.Max(height, Ui.Px(Ui.TitleH + Ui.RowH * 8)))
-                ClientSize = new Size(ContentWidth, Math.Max(height, Ui.Px(Ui.TitleH + Ui.RowH * 8)));
+            int floor = _dialog != null ? 0 : Ui.Px(Ui.TitleH + Ui.RowH * 8);
+            if (ClientSize.Height != Math.Max(height, floor))
+                ClientSize = new Size(ContentWidth, Math.Max(height, floor));
 
             ClampCursor();
             LayoutRows();
@@ -820,10 +873,63 @@ namespace LarpZhLauncher
             _rows.Add(Row.Item("运行日志", _process == null ? "" : "运行中", "log"));
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
-            _rows.Add(Row.Hint("↑↓ 移动   Enter 确认   Esc 关闭"));
+
+            // 与游戏内 F10 菜单一致：选中项下面固定两行说明，再一行键位提示（ABOUT_ROWS = 2）
+            _rows.Add(Row.Line());
+            AddWrappedLines(Description(ActionOf(_rows, _cursor)), 2, Ui.Dim);
+            _rows.Add(Row.Hint("↑↓ 选择   Enter 执行   Esc 关闭"));
 
             _status = _process != null ? "游戏运行中" : (ready ? "准备就绪" : "先选游戏目录");
             _statusTone = _process != null ? Ui.Now : (ready ? Ui.Dim : Ui.Later);
+        }
+
+        /// <summary>每个动作一句话说明，显示在选中项下面（对应上游 setting.*.about）。</summary>
+        static string Description(string action)
+        {
+            switch (action)
+            {
+                case "launch-x":
+                    return "以 Xbox Series X 启动：游戏按 6236 MB 流式预算规划，16 GB 及以上显存最稳。";
+                case "launch-s":
+                    return "以 Xbox Series S 启动：预算按 3977 MB 规划，8-12 GB 显存更稳，画质略降。";
+                case "choose":
+                    return "指定游戏本体所在文件夹（含 game_scarlett_master.exe），结果写入 Larp 下的 game-dir.txt。";
+                case "relocate":
+                    return "Larp 文件夹被移动或改名后，用它重新指向含 bin 目录的运行时。";
+                case "heap":
+                    return "NVIDIA 驱动默认只给已编译着色器 512 MiB，过场后常报 0x887A0005。这里改成 1024 或 2048 MiB。";
+                case "defender":
+                    return "把 cache 里的 pipelines 加进 Defender 排除项：首次编译写 7.5 万个小文件，排除后明显更快。";
+                case "log":
+                    return "查看 larp.exe 的实时输出；游戏退出后这里会给出退出码的中文解释。";
+                case "docs":
+                    return "打开在线中文说明（GitHub）。本包 zh-cn 目录里也有离线版。";
+                case "about":
+                    return "汉化作者、资源网盘与二维码、许可信息。";
+                default:
+                    return "↑↓ 选择一项，Enter 执行。第一次使用请先「选择游戏目录」。";
+            }
+        }
+
+        /// <summary>当前该描述哪个动作：光标在动作行上就用它，否则用第一个动作行。</summary>
+        static string ActionOf(List<Row> rows, int cursor)
+        {
+            if (cursor >= 0 && cursor < rows.Count && rows[cursor].Kind == RowKind.Item) return rows[cursor].Action;
+            foreach (Row row in rows)
+            {
+                if (row.Kind == RowKind.Item) return row.Action;
+            }
+            return "";
+        }
+
+        /// <summary>折行后固定输出 maxLines 行，行数不变，窗口高度就不会跟着跳。</summary>
+        void AddWrappedLines(string value, int maxLines, Color tone)
+        {
+            List<string> lines = Glyphs.Wrap(value, Math.Max(8, Columns - 4), maxLines);
+            for (int i = 0; i < maxLines; i++)
+            {
+                _rows.Add(Row.LogLine(i < lines.Count ? lines[i] : "", tone));
+            }
         }
 
         /// <summary>
@@ -856,6 +962,84 @@ namespace LarpZhLauncher
                 rest = tail;
                 if (tail.Length == 0) break;
             }
+        }
+
+        /// <summary>对话框页：标题 + 说明 + 选项，全部是同一套行。</summary>
+        void BuildDialogPage()
+        {
+            DialogPage dialog = _dialog;
+            _rows.Add(Row.Title(dialog.Title));
+
+            if (dialog.Mode == "folder")
+            {
+                BuildFolderRows(dialog);
+                return;
+            }
+
+            foreach (string line in dialog.Body)
+            {
+                foreach (string wrapped in Glyphs.Wrap(line, Math.Max(16, Columns - 4), 3))
+                    _rows.Add(Row.LogLine(wrapped, Ui.Text));
+            }
+
+            _rows.Add(Row.Line());
+            if (dialog.Mode == "heap")
+            {
+                _rows.Add(Row.Item("2048 MiB    12 GB 及以上显存（推荐）", "", "dlg:heap:2048"));
+                _rows.Add(Row.Item("1024 MiB    8 GB 显存", "", "dlg:heap:1024"));
+                _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
+            else if (dialog.Mode == "defender")
+            {
+                _rows.Add(Row.Item("添加排除项", "", "dlg:def:add"));
+                _rows.Add(Row.Item("移除排除项", "", "dlg:def:remove"));
+                _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
+            else
+            {
+                _rows.Add(Row.Item("确定", "", "dlg:ok"));
+            }
+
+            _rows.Add(Row.Hint("↑↓ 选择   Enter 确认   Esc 取消"));
+            _status = "";
+            _statusTone = Ui.Dim;
+        }
+
+        const int FolderPageSize = 8;
+
+        /// <summary>文件夹浏览器：分页列出子目录，翻页、上一级、选定都是普通可选行。</summary>
+        void BuildFolderRows(DialogPage dialog)
+        {
+            AddPathRows("当前", dialog.Path, Math.Max(8, Columns - 22));
+            _rows.Add(Row.Line());
+
+            List<string> entries = FolderEntries(dialog.Path);
+            int pages = Math.Max(1, (entries.Count + FolderPageSize - 1) / FolderPageSize);
+            if (dialog.Page >= pages) dialog.Page = pages - 1;
+            if (dialog.Page < 0) dialog.Page = 0;
+
+            int start = dialog.Page * FolderPageSize;
+            int end = Math.Min(start + FolderPageSize, entries.Count);
+            for (int i = start; i < end; i++)
+            {
+                string name = entries[i];
+                try { name = Path.GetFileName(name); } catch { }
+                _rows.Add(Row.Item(Glyphs.Fit(name, Columns - 6), "", "dlg:dir:" + i));
+            }
+            if (entries.Count == 0) _rows.Add(Row.LogLine("（这一层没有子文件夹）", Ui.Dim));
+
+            if (pages > 1)
+            {
+                if (dialog.Page > 0) _rows.Add(Row.Item("上一页", (dialog.Page) + "/" + pages, "dlg:page:-1"));
+                if (dialog.Page + 1 < pages) _rows.Add(Row.Item("下一页", (dialog.Page + 2) + "/" + pages, "dlg:page:1"));
+            }
+
+            _rows.Add(Row.Line());
+            _rows.Add(Row.Item("就选这个文件夹", "", "dlg:pick"));
+            _rows.Add(Row.Item("上一级", "", "dlg:up"));
+            _rows.Add(Row.Hint("↑↓ 选择   Enter 进入 / 确认   Esc 取消"));
+            _status = entries.Count + " 个子文件夹";
+            _statusTone = Ui.Dim;
         }
 
         void BuildLogPage()
@@ -1084,7 +1268,7 @@ namespace LarpZhLauncher
             if (index >= 0 && index != _cursor)
             {
                 _cursor = index;
-                Invalidate();
+                Rebuild();
             }
         }
 
@@ -1161,6 +1345,7 @@ namespace LarpZhLauncher
             switch (keyData)
             {
                 case Keys.Escape:
+                    if (_dialog != null) { CloseDialog(); return true; }
                     if (_page == Page.Main) RequestClose();
                     else { _page = Page.Main; Rebuild(); }
                     return true;
@@ -1175,7 +1360,7 @@ namespace LarpZhLauncher
 
                 case Keys.Enter:
                 case Keys.Space:
-                    if (_page == Page.Main && _cursor >= 0 && _cursor < _rows.Count)
+                    if (_cursor >= 0 && _cursor < _rows.Count && _rows[_cursor].Kind == RowKind.Item)
                         Activate(_rows[_cursor].Action);
                     return true;
             }
@@ -1196,23 +1381,323 @@ namespace LarpZhLauncher
             int at = items.IndexOf(_cursor);
             at = (at + direction + items.Count) % items.Count;
             _cursor = items[at];
-            Invalidate();
+            Rebuild();
         }
 
         void Activate(string action)
         {
+            if (action.StartsWith("dlg:", StringComparison.OrdinalIgnoreCase))
+            {
+                ActivateDialog(action.Substring(4));
+                return;
+            }
+
             switch (action)
             {
                 case "launch-x": Launch(false); break;
                 case "launch-s": Launch(true); break;
-                case "choose": ChooseGameDir(); break;
-                case "relocate": Relocate(); break;
-                case "heap": FixShaderHeap(); break;
-                case "defender": DefenderExclusion(); break;
+                case "choose": OpenFolder("game"); break;
+                case "relocate": OpenFolder("larp"); break;
+                case "heap": ShowHeapDialog(); break;
+                case "defender": ShowDefenderDialog(); break;
                 case "log": _page = Page.Log; Rebuild(); break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
                 case "about": _page = Page.About; Rebuild(); break;
             }
+        }
+
+        // ------------------------------------------------------------ 面板内对话框
+
+        void OpenDialog(DialogPage dialog)
+        {
+            _dialog = dialog;
+            _previousDialog = null;
+            if (_returnPage == Page.Main) _returnPage = _page;
+            _cursor = -1;
+            Rebuild();
+        }
+
+        void CloseDialog()
+        {
+            if (_previousDialog != null)
+            {
+                _dialog = _previousDialog;
+                _previousDialog = null;
+                _cursor = -1;
+                Rebuild();
+                return;
+            }
+            _dialog = null;
+            _page = _returnPage;
+            Rebuild();
+        }
+
+        void ShowMessage(string title, string body)
+        {
+            var dialog = new DialogPage();
+            dialog.Mode = "message";
+            dialog.Title = title;
+            foreach (string line in body.Replace("\r\n", "\n").Split('\n'))
+            {
+                if (line.Length > 0) dialog.Body.Add(line);
+            }
+
+            _previousDialog = _dialog;
+            _dialog = dialog;
+            _cursor = -1;
+            Rebuild();
+        }
+
+        void ShowHeapDialog()
+        {
+            if (_larpRoot == null) { ShowMessage("修复 NVIDIA 着色器堆", "还没找到 Larp 运行时（bin 目录里的 larp.exe）。"); return; }
+            var dialog = new DialogPage();
+            dialog.Mode = "heap";
+            dialog.Title = "修复 NVIDIA 着色器堆";
+            dialog.Body.Add("着色器堆是驱动给已编译着色器分配的内存，默认 512 MiB 时游戏可能因设备移除而闪退。");
+            dialog.Body.Add("改完在游戏下次启动时生效，需要管理员权限。");
+            OpenDialog(dialog);
+        }
+
+        void ShowDefenderDialog()
+        {
+            if (_larpRoot == null) { ShowMessage("Defender 白名单", "还没找到 Larp 运行时（bin 目录里的 larp.exe）。"); return; }
+            var dialog = new DialogPage();
+            dialog.Mode = "defender";
+            dialog.Title = "Defender 白名单";
+            dialog.Body.Add("把 cache 里的 pipelines 目录加进 Windows Defender 排除项，首次编译会明显更快。");
+            dialog.Body.Add("里面只有编译后的着色器数据，不含程序。需要管理员权限。");
+            OpenDialog(dialog);
+        }
+
+        void ActivateDialog(string code)
+        {
+            if (_dialog == null) return;
+
+            if (code == "cancel" || code == "ok") { CloseDialog(); return; }
+
+            if (code.StartsWith("page:", StringComparison.OrdinalIgnoreCase))
+            {
+                int delta;
+                if (_dialog.Mode == "folder" && int.TryParse(code.Substring(5), out delta))
+                {
+                    _dialog.Page += delta;
+                    _cursor = -1;
+                    Rebuild();
+                }
+                return;
+            }
+
+            if (code == "up") { FolderUp(); return; }
+            if (code == "pick") { FolderPick(); return; }
+            if (code.StartsWith("dir:", StringComparison.OrdinalIgnoreCase))
+            {
+                int index;
+                if (int.TryParse(code.Substring(4), out index)) FolderEnter(index);
+                return;
+            }
+
+            if (code.StartsWith("heap:", StringComparison.OrdinalIgnoreCase))
+            {
+                int mb;
+                if (!int.TryParse(code.Substring(5), out mb)) return;
+                if (!Elevation.IsAdmin()) { RequestElevation("nvheap", mb, false); return; }
+                ExecuteHeap(mb);
+                return;
+            }
+
+            if (code == "def:add" || code == "def:remove")
+            {
+                bool add = code == "def:add";
+                if (!Elevation.IsAdmin()) { RequestElevation("defender", 0, add); return; }
+                ExecuteDefender(add);
+                return;
+            }
+        }
+
+        /// <summary>需要管理员权限：重新拉起自己（带 --task），当前窗口关掉。</summary>
+        void RequestElevation(string task, int mb, bool add)
+        {
+            string arguments = "--task " + task + " --root \"" + (_larpRoot ?? "") + "\""
+                + (task == "nvheap" ? " --mb " + mb : (add ? " --add" : " --remove"));
+            if (Elevation.Relaunch(arguments))
+            {
+                Close();
+                return;
+            }
+            ShowMessage("需要管理员权限", "提权被取消或失败。可以右键本程序，选择「以管理员身份运行」再做这一步。");
+        }
+
+        /// <summary>提权后的子进程用：直接执行任务，结果用面板消息显示。</summary>
+        public void RunTask(string task, int mb, bool add)
+        {
+            _pendingTask = task;
+            _pendingMb = mb;
+            _pendingAdd = add;
+        }
+
+        void ExecutePendingTask()
+        {
+            if (_pendingTask == null) return;
+            if (_larpRoot == null) _larpRoot = Paths.FindLarpRoot();
+            if (_pendingTask == "nvheap") { if (_pendingMb > 0) ExecuteHeap(_pendingMb); else ShowHeapDialog(); }
+            else if (_pendingTask == "defender") ExecuteDefender(_pendingAdd);
+            _pendingTask = null;
+        }
+
+        void ExecuteHeap(int mb)
+        {
+            var dialog = new DialogPage();
+            dialog.Mode = "message";
+            dialog.Title = "修复 NVIDIA 着色器堆";
+            if (_larpRoot == null)
+            {
+                dialog.Body.Add("找不到 Larp 运行时。");
+                OpenDialog(dialog);
+                return;
+            }
+
+            var psi = new ProcessStartInfo(Path.Combine(_larpRoot, "bin", AppInfo.LarpExe), "nv-profile --mb " + mb);
+            psi.WorkingDirectory = _larpRoot;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+
+            string output = "";
+            int code = -1;
+            try
+            {
+                using (Process process = Process.Start(psi))
+                {
+                    output = (process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd()).Trim();
+                    process.WaitForExit();
+                    code = process.ExitCode;
+                }
+            }
+            catch (Exception ex) { output = ex.Message; }
+
+            dialog.Body.Add(code == 0
+                ? "已请求 " + mb + " MiB，游戏下次启动生效。"
+                : "设置失败（退出码 " + code + "）。请确认是 NVIDIA 显卡且驱动为最新。");
+            if (output.Length > 0) dialog.Body.Add("larp.exe 输出：" + output);
+            OpenDialog(dialog);
+        }
+
+        void ExecuteDefender(bool add)
+        {
+            var dialog = new DialogPage();
+            dialog.Mode = "message";
+            dialog.Title = "Defender 白名单";
+
+            string pipelines = _larpRoot == null ? "" : Path.Combine(_larpRoot, "cache", "pipelines");
+            string custom = Environment.GetEnvironmentVariable("LARP_PIPELINE_CACHE_DIR");
+            if (!string.IsNullOrEmpty(custom)) pipelines = custom;
+
+            string verb = add ? "Add-MpPreference" : "Remove-MpPreference";
+            string script = verb + " -ExclusionPath '" + pipelines.Replace("'", "''") + "'";
+
+            var psi = new ProcessStartInfo("powershell.exe",
+                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+
+            string output = "";
+            int code = -1;
+            try
+            {
+                using (Process process = Process.Start(psi))
+                {
+                    output = (process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd()).Trim();
+                    process.WaitForExit();
+                    code = process.ExitCode;
+                }
+            }
+            catch (Exception ex) { output = ex.Message; }
+
+            dialog.Body.Add(code == 0
+                ? (add ? "已添加排除项。" : "已移除排除项。")
+                : "操作失败（退出码 " + code + "）。");
+            if (output.Length > 0) dialog.Body.Add(output);
+            OpenDialog(dialog);
+        }
+
+        // ------------------------------------------------------------ 文件夹浏览器
+
+        static List<string> FolderEntries(string path)
+        {
+            var list = new List<string>();
+            try
+            {
+                string[] dirs = Directory.GetDirectories(path);
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                list.AddRange(dirs);
+            }
+            catch { }
+            return list;
+        }
+
+        void OpenFolder(string purpose)
+        {
+            var dialog = new DialogPage();
+            dialog.Mode = "folder";
+            dialog.Purpose = purpose;
+            dialog.Title = purpose == "game" ? "选择游戏目录" : "重新定位兼容层";
+            string seed = purpose == "game" && _gameDir != null && Directory.Exists(_gameDir) ? _gameDir : _larpRoot;
+            if (string.IsNullOrEmpty(seed)) seed = Environment.CurrentDirectory;
+            dialog.Path = seed;
+            OpenDialog(dialog);
+        }
+
+        void FolderEnter(int index)
+        {
+            List<string> entries = FolderEntries(_dialog.Path);
+            if (index < 0 || index >= entries.Count) return;
+            _dialog.Path = entries[index];
+            _dialog.Page = 0;
+            _cursor = -1;
+            Rebuild();
+        }
+
+        void FolderUp()
+        {
+            DirectoryInfo parent = null;
+            try { parent = Directory.GetParent(_dialog.Path); } catch { }
+            if (parent == null) return;
+            _dialog.Path = parent.FullName;
+            _dialog.Page = 0;
+            _cursor = -1;
+            Rebuild();
+        }
+
+        void FolderPick()
+        {
+            string path = _dialog.Path;
+            if (_dialog.Purpose == "game")
+            {
+                if (!Paths.HasGame(path))
+                {
+                    ShowMessage("选择游戏目录", "这个文件夹里没有 " + AppInfo.GameExe + "。请选游戏本体的根目录（不是 Larp 文件夹，也不是 bin 文件夹）。");
+                    return;
+                }
+                Paths.SaveGameDir(_larpRoot, path);
+                _gameDir = path;
+                _log.Add("[配置] 游戏目录已保存：" + path);
+                CloseDialog();
+                return;
+            }
+
+            if (!Paths.IsLarpRoot(path))
+            {
+                ShowMessage("重新定位兼容层", "这个文件夹里没有 bin 目录里的 larp.exe。请选 Larp 运行时的根目录。");
+                return;
+            }
+            Paths.SaveLarpRoot(path);
+            _larpRoot = path;
+            Detect();
+            CloseDialog();
         }
 
         void RequestClose()
@@ -1230,61 +1715,6 @@ namespace LarpZhLauncher
 
         // ------------------------------------------------------------ 动作
 
-        void ChooseGameDir()
-        {
-            if (_larpRoot == null)
-            {
-                MessageBox.Show("还没找到 Larp 运行时（bin\\larp.exe）。请先「重新定位兼容层」。",
-                    AppInfo.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            using (var dialog = new FolderBrowserDialog())
-            {
-                dialog.Description = "请选择包含 " + AppInfo.GameExe + " 的游戏文件夹";
-                dialog.ShowNewFolderButton = false;
-                if (_gameDir != null && Directory.Exists(_gameDir)) dialog.SelectedPath = _gameDir;
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-
-                string selected = dialog.SelectedPath.TrimEnd('\\');
-                if (!Paths.HasGame(selected))
-                {
-                    MessageBox.Show("这个文件夹里没有 " + AppInfo.GameExe + "：\r\n\r\n" + selected
-                        + "\r\n\r\n请选游戏本体的根目录（不是 Larp 文件夹，也不是 bin 文件夹）。",
-                        AppInfo.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                Paths.SaveGameDir(_larpRoot, selected);
-                _gameDir = selected;
-                _log.Add("[配置] 游戏目录已保存：" + selected);
-                Rebuild();
-            }
-        }
-
-        void Relocate()
-        {
-            using (var dialog = new FolderBrowserDialog())
-            {
-                dialog.Description = "请选择 Larp 文件夹（里面要有 bin\\larp.exe）";
-                dialog.ShowNewFolderButton = false;
-                if (_larpRoot != null) dialog.SelectedPath = _larpRoot;
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-
-                string selected = dialog.SelectedPath.TrimEnd('\\');
-                if (!Paths.IsLarpRoot(selected))
-                {
-                    MessageBox.Show("这个文件夹里没有 bin\\larp.exe：\r\n\r\n" + selected,
-                        AppInfo.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                Paths.SaveLarpRoot(selected);
-                _larpRoot = selected;
-                Detect();
-                Rebuild();
-            }
-        }
 
         void Launch(bool seriesS)
         {
@@ -1293,21 +1723,19 @@ namespace LarpZhLauncher
             Detect();
             if (_larpRoot == null)
             {
-                MessageBox.Show("还没找到 Larp 运行时（bin\\larp.exe）。", AppInfo.Title,
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowMessage("启动游戏", "还没找到 Larp 运行时（bin 目录里的 larp.exe）。请先把本程序放到 Larp 文件夹旁边。");
                 return;
             }
             if (_gameDir == null || !Paths.HasGame(_gameDir))
             {
-                ChooseGameDir();
-                if (_gameDir == null || !Paths.HasGame(_gameDir)) return;
+                ShowMessage("启动游戏", "还没有指定游戏目录。先选「选择游戏目录」，指向含 " + AppInfo.GameExe + " 的文件夹。");
+                return;
             }
 
             LaunchPlan plan = LaunchPlan.Build(_larpRoot, _gameDir, seriesS);
             if (!plan.FrameRateValid)
             {
-                MessageBox.Show("options.ini 里的 frame_rate 只能是 30、40 或 60。\r\n本次按 60 帧启动。",
-                    AppInfo.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _log.Add("[提示] options.ini 的 frame_rate 不是 30/40/60，本次按 60 帧启动。");
             }
 
             try
@@ -1413,35 +1841,11 @@ namespace LarpZhLauncher
             }
         }
 
-        void FixShaderHeap()
-        {
-            if (!Elevation.IsAdmin())
-            {
-                if (Elevation.Relaunch("--task nvheap --root \"" + (_larpRoot ?? "") + "\"")) Close();
-                return;
-            }
-            Program.RunShaderHeapTask(_larpRoot, 0);
-        }
 
-        void DefenderExclusion()
-        {
-            if (_larpRoot == null) return;
-            if (!Elevation.IsAdmin())
-            {
-                if (Elevation.Relaunch("--task defender --root \"" + _larpRoot + "\"")) Close();
-                return;
-            }
-            Program.RunDefenderTask(_larpRoot);
-        }
-
-        internal static void Shell(string target)
+        void Shell(string target)
         {
             try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
-            catch (Exception ex)
-            {
-                MessageBox.Show("打开失败：" + ex.Message, AppInfo.Title,
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+            catch (Exception ex) { ShowMessage("打开失败", ex.Message); }
         }
     }
 
@@ -1490,126 +1894,20 @@ namespace LarpZhLauncher
         static void RunTask(string[] args)
         {
             Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
             string task = args.Length > 1 ? args[1] : "";
-            string root = ArgValue(args, "--root");
-            if (string.IsNullOrEmpty(root) || !Paths.IsLarpRoot(root)) root = Paths.FindLarpRoot();
+            int mb = 0;
+            string raw = ArgValue(args, "--mb");
+            if (raw != null) int.TryParse(raw, out mb);
+            bool add = Array.IndexOf(args, "--add") >= 0;
+            bool remove = Array.IndexOf(args, "--remove") >= 0;
 
-            if (string.Equals(task, "nvheap", StringComparison.OrdinalIgnoreCase))
-            {
-                int mb = 0;
-                string raw = ArgValue(args, "--mb");
-                if (raw != null) int.TryParse(raw, out mb);
-                RunShaderHeapTask(root, mb);
-            }
-            else if (string.Equals(task, "defender", StringComparison.OrdinalIgnoreCase))
-            {
-                RunDefenderTask(root);
-            }
+            var form = new LauncherForm(Page.Main);
+            form.RunTask(task, mb, add || !remove);
+            Application.Run(form);
         }
 
-        internal static void RunShaderHeapTask(string root, int presetMb)
-        {
-            if (root == null || !Paths.IsLarpRoot(root))
-            {
-                MessageBox.Show("找不到 Larp 运行时。", AppInfo.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            int mb = presetMb;
-            if (mb != 1024 && mb != 2048)
-            {
-                DialogResult answer = MessageBox.Show(
-                    "着色器堆是驱动给已编译着色器分配的内存。默认 512 MiB 时游戏可能因设备移除而闪退。\r\n\r\n"
-                    + "是(Y) = 2048 MiB —— 12 GB 及以上显存（推荐）\r\n"
-                    + "否(N) = 1024 MiB —— 8 GB 显存\r\n"
-                    + "取消  = 什么都不做",
-                    "选择着色器堆大小", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (answer == DialogResult.Cancel) return;
-                mb = answer == DialogResult.Yes ? 2048 : 1024;
-            }
-
-            var psi = new ProcessStartInfo(Path.Combine(root, "bin\\" + AppInfo.LarpExe), "nv-profile --mb " + mb);
-            psi.WorkingDirectory = root;
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-
-            try
-            {
-                using (Process process = Process.Start(psi))
-                {
-                    string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
-                    process.WaitForExit();
-                    MessageBox.Show(
-                        (process.ExitCode == 0
-                            ? "已请求 " + mb + " MiB，游戏下次启动生效。"
-                            : "设置失败（退出码 " + process.ExitCode + "）。请确认是 NVIDIA 显卡且驱动为最新。")
-                        + "\r\n\r\nlarp.exe 输出：\r\n" + output.Trim(),
-                        AppInfo.Title, MessageBoxButtons.OK,
-                        process.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("调用 larp.exe 失败：" + ex.Message, AppInfo.Title,
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        internal static void RunDefenderTask(string root)
-        {
-            if (root == null || !Paths.IsLarpRoot(root))
-            {
-                MessageBox.Show("找不到 Larp 运行时。", AppInfo.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            string pipelines = Path.Combine(root, "cache\\pipelines");
-            string custom = Environment.GetEnvironmentVariable("LARP_PIPELINE_CACHE_DIR");
-            if (!string.IsNullOrEmpty(custom)) pipelines = custom;
-
-            DialogResult answer = MessageBox.Show(
-                "即将把下面这个文件夹加入 Windows Defender 排除项：\r\n\r\n" + pipelines + "\r\n\r\n"
-                + "首次启动会在里面写约 7.5 万个小文件（2.5 GB），排除后编译更快；"
-                + "里面只有编译后的着色器数据，不含程序。\r\n\r\n"
-                + "是(Y) = 添加排除项\r\n否(N) = 移除排除项\r\n取消  = 什么都不做",
-                "Defender 白名单", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (answer == DialogResult.Cancel) return;
-
-            string verb = answer == DialogResult.Yes ? "Add-MpPreference" : "Remove-MpPreference";
-            string script = verb + " -ExclusionPath \"" + pipelines.Replace("\"", "\"\"") + "\"";
-
-            var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"");
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-
-            try
-            {
-                using (Process process = Process.Start(psi))
-                {
-                    string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
-                    process.WaitForExit();
-                    MessageBox.Show(
-                        (process.ExitCode == 0
-                            ? (answer == DialogResult.Yes ? "已添加排除项。" : "已移除排除项。")
-                            : "操作失败（退出码 " + process.ExitCode + "）。")
-                        + (output.Trim().Length > 0 ? "\r\n\r\n" + output.Trim() : ""),
-                        AppInfo.Title, MessageBoxButtons.OK,
-                        process.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("调用 PowerShell 失败：" + ex.Message, AppInfo.Title,
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        /// <summary>自检：把检测结果写到文件（不弹窗），供自动化验证。</summary>
         static void SelfTest(string outFile)
         {
             string root = Paths.FindLarpRoot();
@@ -1647,7 +1945,6 @@ namespace LarpZhLauncher
             File.WriteAllText(outFile, text, new UTF8Encoding(false));
         }
 
-        /// <summary>干跑：只算环境变量与参数，不启动游戏，用来核对与上游 launch.ps1 是否一致。</summary>
         static void DryRun(string outFile, bool seriesS)
         {
             string root = Paths.FindLarpRoot();
