@@ -206,6 +206,7 @@ namespace LarpZhLauncher
         const int CjkInk = 17;
 
         static readonly Dictionary<string, Bitmap> Cache = new Dictionary<string, Bitmap>();
+        static readonly Dictionary<string, int[]> PaddingCache = new Dictionary<string, int[]>();
         static Font _cjkFont;
         static int _cjkTop;
         static int _cjkAdvance;
@@ -293,6 +294,7 @@ namespace LarpZhLauncher
         public static void Reset()
         {
             Cache.Clear();
+            PaddingCache.Clear();
             _cjkFont = null;
         }
 
@@ -332,6 +334,35 @@ namespace LarpZhLauncher
             }
             Cache[key] = bmp;
             return bmp;
+        }
+
+        /// <summary>
+        /// 这段文字在位图里左右各留了多少空白像素。
+        /// 中文格子 24px、字只占 ~17px，英文格子 12px、字占 10px，直接按格子对齐时墨迹边缘会差 2-3px，
+        /// 看上去就是"值没对齐"。所以对齐时把这些空白补掉，让墨迹正好落在格线上。
+        /// </summary>
+        public static void Padding(string text, Color color, out int left, out int right)
+        {
+            string key = color.ToArgb().ToString("X8", CultureInfo.InvariantCulture) + "|" + Ui.S + "|" + text;
+            int[] pad;
+            if (!PaddingCache.TryGetValue(key, out pad))
+            {
+                Bitmap bitmap = Render(text, color);
+                int minX = bitmap.Width, maxX = -1;
+                for (int y = 0; y < bitmap.Height; y++)
+                {
+                    for (int x = 0; x < bitmap.Width; x++)
+                    {
+                        if (bitmap.GetPixel(x, y).A <= 8) continue;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                    }
+                }
+                pad = maxX < 0 ? new[] { 0, 0 } : new[] { minX, bitmap.Width - 1 - maxX };
+                PaddingCache[key] = pad;
+            }
+            left = pad[0];
+            right = pad[1];
         }
 
         /// <summary>ASCII：10x18 点阵，左偏 1 像素居中于 12 像素的格子。</summary>
@@ -729,6 +760,7 @@ namespace LarpZhLauncher
     {
         readonly List<Row> _rows = new List<Row>();
         readonly List<string> _log = new List<string>();
+        readonly List<string> _logView = new List<string>();   // 折行后的显示行
         readonly List<Rectangle> _rects = new List<Rectangle>();
 
         Page _page = Page.Main;
@@ -751,7 +783,6 @@ namespace LarpZhLauncher
         Rectangle _closeBox;
         Point _dragStart;
         bool _draggingTitle;
-        int _pressedItem = -1;
 
         public LauncherForm(Page page)
         {
@@ -1042,28 +1073,32 @@ namespace LarpZhLauncher
             _statusTone = Ui.Dim;
         }
 
+        const int LogVisibleLines = 16;
+
         void BuildLogPage()
         {
             _rows.Add(Row.Title("运行日志"));
 
-            int lines = 14;
-            int total = _log.Count;
-            int start = Math.Max(0, total - lines - _logOffset);
-            for (int i = 0; i < lines; i++)
+            int total = _logView.Count;
+            int end = Math.Max(0, total - _logOffset);
+            int start = Math.Max(0, end - LogVisibleLines);
+            for (int i = 0; i < LogVisibleLines; i++)
             {
                 int index = start + i;
-                if (index >= 0 && index < total)
-                {
-                    _rows.Add(Row.LogLine(_log[index], Ui.Text));
-                }
-                else
-                {
-                    _rows.Add(Row.LogLine("", Ui.Dim));
-                }
+                _rows.Add(Row.LogLine(index < end ? _logView[index] : "", Ui.Text));
             }
-            _rows.Add(Row.Hint("↑↓ 滚动   Esc 返回主菜单"));
-            _status = total == 0 ? "还没有输出" : (total + " 行");
-            _statusTone = Ui.Dim;
+
+            _rows.Add(Row.Hint("↑↓ 滚动   PgUp/PgDn 翻页   Esc 返回"));
+            _status = total == 0 ? "还没有输出" : ((start + 1) + "-" + end + " / " + total);
+            if (_logOffset > 0) _status += " ↑";
+            _statusTone = _logOffset > 0 ? Ui.Later : Ui.Dim;
+        }
+
+        /// <summary>把新输出折行后追加到显示行，长行不再被截断。</summary>
+        void AppendLogView(string line)
+        {
+            foreach (string wrapped in Glyphs.Wrap(line, Math.Max(16, Columns - 4), 4))
+                _logView.Add(wrapped);
         }
 
         void BuildAboutPage()
@@ -1161,10 +1196,8 @@ namespace LarpZhLauncher
                     if (row.Value.Length > 0)
                     {
                         string value = Glyphs.Fit(row.Value, Columns - 6);
-                        int cells = Glyphs.Cells(value);
-                        int column = Math.Max(2, Columns - 3 - cells);
-                        DrawText(g, value, Ui.Px(Ui.Margin) + Ui.Px(column * Ui.CellW), rect,
-                            selected ? Ui.Text : Ui.Dim);
+                        Color tone = selected ? Ui.Text : Ui.Dim;
+                        DrawText(g, value, RightAlignedX(value, tone), rect, tone);
                     }
                     break;
                 }
@@ -1181,15 +1214,22 @@ namespace LarpZhLauncher
                     break;
 
                 case RowKind.Hint:
-                    DrawText(g, row.Label, Ui.Px(Ui.Margin) + Ui.Px(2 * Ui.CellW), rect, Ui.Dim);
-                    if (_status.Length > 0)
+                {
+                    // 键位提示和右侧状态共用一行：先给状态留位置，提示再按剩余宽度截断，避免叠字
+                    string status = Glyphs.Fit(_status, Columns - 8);
+                    int statusCells = status.Length > 0 ? Glyphs.Cells(status) : 0;
+                    int reserved = statusCells > 0 ? statusCells + 3 : 0;
+                    int hintCells = Math.Max(8, Columns - 4 - reserved);
+
+                    DrawText(g, Glyphs.Fit(row.Label, hintCells),
+                        Ui.Px(Ui.Margin) + Ui.Px(2 * Ui.CellW), rect, Ui.Dim);
+
+                    if (statusCells > 0)
                     {
-                        string status = Glyphs.Fit(_status, Columns - 6);
-                        int cells = Glyphs.Cells(status);
-                        int column = Math.Max(2, Columns - 3 - cells);
-                        DrawText(g, status, Ui.Px(Ui.Margin) + Ui.Px(column * Ui.CellW), rect, _statusTone);
+                        DrawText(g, status, RightAlignedX(status, _statusTone), rect, _statusTone);
                     }
                     break;
+                }
 
                 case RowKind.TextLine:
                     if (row.Label.Length > 0)
@@ -1246,8 +1286,26 @@ namespace LarpZhLauncher
         {
             if (string.IsNullOrEmpty(text)) return;
             Bitmap bitmap = TextCache.Render(text, color);
+            int padLeft;
+            int padRight;
+            TextCache.Padding(text, color, out padLeft, out padRight);
             int y = rect.Y + (rect.Height - bitmap.Height) / 2;
-            g.DrawImageUnscaled(bitmap, x, y);
+            // 左边缘贴格线；右对齐的那一侧由调用方用 RightEdgeOffset 补
+            g.DrawImageUnscaled(bitmap, x - padLeft, y);
+        }
+
+        /// <summary>
+        /// 右对齐时用：让墨迹右边缘正好落在右边距那条线上（与文字以中文还是英文结尾无关）。
+        /// DrawText 会把位图左移 padLeft，所以这里把两边留白一起补掉。
+        /// </summary>
+        int RightAlignedX(string text, Color color)
+        {
+            int padLeft;
+            int padRight;
+            TextCache.Padding(text, color, out padLeft, out padRight);
+            Bitmap bitmap = TextCache.Render(text, color);
+            int rightEdge = Ui.Px(Ui.Margin + (Columns - 2) * Ui.CellW);
+            return rightEdge - bitmap.Width + 1 + padRight + padLeft;
         }
 
         // ------------------------------------------------------------ 输入
@@ -1286,48 +1344,24 @@ namespace LarpZhLauncher
                 return;
             }
 
+            // 按下即执行：不再等抬起，避免"按下/抬起"没配上导致点了没反应
             int index = HitItem(e.Location);
             if (index < 0) return;
 
-            // 先记下按在哪个动作上，抬起时同一个位置才执行（按住拖走就取消）
             _cursor = index;
-            _pressedItem = index;
-            Invalidate();
+            Activate(_rows[index].Action);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-
-            if (_draggingTitle)
-            {
-                _draggingTitle = false;
-                int index = HitItem(e.Location);
-                if (index >= 0) { _cursor = index; Invalidate(); }
-                return;
-            }
-
-            if (_pressedItem < 0) return;
-
-            int pressed = _pressedItem;
-            _pressedItem = -1;
-
-            int released = HitItem(e.Location);
-            if (released < 0 || released != pressed) return;
-
-            // 只有没拖动才当作点击
-            if (_rows.Count > pressed)
-            {
-                _cursor = pressed;
-                Activate(_rows[pressed].Action);
-            }
+            _draggingTitle = false;
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
             _draggingTitle = false;
-            _pressedItem = -1;
         }
 
         int HitItem(Point point)
@@ -1358,6 +1392,22 @@ namespace LarpZhLauncher
                     MoveCursor(1);
                     return true;
 
+                case Keys.PageUp:
+                    ScrollLog(LogVisibleLines);
+                    return true;
+
+                case Keys.PageDown:
+                    ScrollLog(-LogVisibleLines);
+                    return true;
+
+                case Keys.Home:
+                    ScrollLog(int.MaxValue);
+                    return true;
+
+                case Keys.End:
+                    ScrollLog(int.MinValue);
+                    return true;
+
                 case Keys.Enter:
                 case Keys.Space:
                     if (_cursor >= 0 && _cursor < _rows.Count && _rows[_cursor].Kind == RowKind.Item)
@@ -1367,12 +1417,30 @@ namespace LarpZhLauncher
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
+        /// <summary>日志滚动：正数往上翻，负数往下翻。</summary>
+        void ScrollLog(int delta)
+        {
+            if (_page != Page.Log) return;
+            if (delta == int.MaxValue) _logOffset = Math.Max(0, _logView.Count - 1);
+            else if (delta == int.MinValue) _logOffset = 0;
+            else _logOffset = Math.Max(0, Math.Min(Math.Max(0, _logView.Count - 1), _logOffset + delta));
+            Rebuild();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (_page == Page.Log && _dialog == null)
+            {
+                ScrollLog(e.Delta > 0 ? 3 : -3);
+            }
+        }
+
         void MoveCursor(int direction)
         {
             if (_page == Page.Log)
             {
-                _logOffset = Math.Max(0, Math.Min(Math.Max(0, _log.Count - 1), _logOffset - direction));
-                Rebuild();
+                ScrollLog(direction);
                 return;
             }
 
@@ -1736,6 +1804,7 @@ namespace LarpZhLauncher
             if (!plan.FrameRateValid)
             {
                 _log.Add("[提示] options.ini 的 frame_rate 不是 30/40/60，本次按 60 帧启动。");
+            AppendLogView("[提示] options.ini 的 frame_rate 不是 30/40/60，本次按 60 帧启动。");
             }
 
             try
@@ -1747,12 +1816,19 @@ namespace LarpZhLauncher
             catch { }
 
             _log.Clear();
+            _logView.Clear();
             _log.Add("=== " + AppInfo.Title + " v" + AppInfo.Version + " ===");
-            _log.Add("主机模拟：Xbox Series " + (seriesS ? "S" : "X") + "    帧率 " + plan.FrameRate
-                + "    流式预算 " + plan.StreamBudget);
+            AppendLogView("=== " + AppInfo.Title + " v" + AppInfo.Version + " ===");
+            string runLine = "主机模拟：Xbox Series " + (seriesS ? "S" : "X") + "    帧率 " + plan.FrameRate
+                + "    流式预算 " + plan.StreamBudget;
+            _log.Add(runLine);
+            AppendLogView(runLine);
             _log.Add("游戏目录：" + plan.GameDir);
+            AppendLogView("游戏目录：" + plan.GameDir);
             _log.Add("日志文件：" + plan.LogPath);
+            AppendLogView("日志文件：" + plan.LogPath);
             _log.Add("首次启动会编译着色器；进度到 100% 前键鼠手柄会被锁定，属正常现象。");
+            AppendLogView("首次启动会编译着色器；进度到 100% 前键鼠手柄会被锁定，属正常现象。");
             _log.Add("");
 
             try { _logWriter = new StreamWriter(plan.LogPath, false, new UTF8Encoding(false)); }
@@ -1791,6 +1867,7 @@ namespace LarpZhLauncher
             catch (Exception ex)
             {
                 _log.Add("[错误] 启动失败：" + ex.Message);
+                AppendLogView("[错误] 启动失败：" + ex.Message);
                 _page = Page.Log;
                 Rebuild();
                 return;
@@ -1809,6 +1886,7 @@ namespace LarpZhLauncher
         {
             if (line == null) return;
             _log.Add(line);
+            AppendLogView(line);
             try { if (_logWriter != null) { _logWriter.WriteLine(line); _logWriter.Flush(); } }
             catch { }
 
@@ -1828,6 +1906,9 @@ namespace LarpZhLauncher
             _log.Add("");
             _log.Add("=== 游戏已退出，退出码 " + code + " ===");
             _log.Add(Hints.For(code));
+            AppendLogView("");
+            AppendLogView("=== 游戏已退出，退出码 " + code + " ===");
+            AppendLogView(Hints.For(code));
 
             _status = code == 0 ? "已退出" : "退出码 " + code;
             _statusTone = code == 0 ? Ui.Now : Ui.Later;
