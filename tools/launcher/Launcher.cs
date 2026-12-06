@@ -40,8 +40,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace LarpZhLauncher
 {
@@ -53,7 +53,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }
@@ -1462,8 +1462,15 @@ namespace LarpZhLauncher
 
             switch (action)
             {
-                case "launch-x": Launch(false); break;
-                case "launch-s": Launch(true); break;
+                case "launch-x":
+                case "launch-s":
+                    if (_process != null)
+                    {
+                        ShowMessage("游戏已经在运行", "同一个 Larp 目录同时只能跑一个实例。\n等当前这个退出，或者先关掉游戏窗口。");
+                        break;
+                    }
+                    Launch(action == "launch-s");
+                    break;
                 case "choose": OpenFolder("game"); break;
                 case "relocate": OpenFolder("larp"); break;
                 case "heap": ShowHeapDialog(); break;
@@ -1590,7 +1597,10 @@ namespace LarpZhLauncher
                 + (task == "nvheap" ? " --mb " + mb : (add ? " --add" : " --remove"));
             if (Elevation.Relaunch(arguments))
             {
-                Close();
+                // 不要关掉这个窗口：用户看到窗口消失会以为"按钮没用"。
+                // 提权后的新窗口会自己做这一步，这里只提示一下。
+                ShowMessage("已请求管理员权限",
+                    "系统会弹出 UAC 确认框，请选择「是」。\n确认后新开的窗口会完成这一步并显示结果。");
                 return;
             }
             ShowMessage("需要管理员权限", "提权被取消或失败。可以右键本程序，选择「以管理员身份运行」再做这一步。");
