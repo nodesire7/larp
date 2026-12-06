@@ -40,8 +40,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace LarpZhLauncher
 {
@@ -53,7 +53,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.1.0";
+        public const string Version = "1.1.1";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }
@@ -161,29 +161,95 @@ namespace LarpZhLauncher
     /// <summary>把一段文字画成位图并缓存：ASCII 用上游点阵，中文用 GDI 雅黑。</summary>
     internal static class TextCache
     {
-        /// <summary>每个字形上下各留出的像素（未缩放）：20px 雅黑的字高约 23px，18px 的位图会切掉笔锋。</summary>
+        /// <summary>文字画布上下各留的像素（未缩放）：20px 的字，18px 高的位图会切掉笔锋。</summary>
         public const int PadY = 4;
+
+        /// <summary>ASCII 点阵的基线：9 行里第 7 行，Scale2x 后距字形顶端 14 像素。</summary>
+        public const int AsciiBaseline = 14;
+
+        /// <summary>中文墨迹的目标高度（未缩放）。和 18px 的字形带、14px 的大写高搭配起来最接近游戏内观感。</summary>
+        const int CjkInk = 17;
 
         static readonly Dictionary<string, Bitmap> Cache = new Dictionary<string, Bitmap>();
         static Font _cjkFont;
+        static int _cjkTop;
+        static int _cjkAdvance;
 
         /// <summary>
-        /// 中文字体取 20 像素。上游用 CreateFontW(-18, 0, ...)（宽度 0 = 保持原始比例），
-        /// 这里同样**不做任何拉伸**，只在格里居中。
+        /// 量一次「国」的字形，定下中文的字号和基线位置：
+        ///   · 字号让它墨迹高 ≈ CjkInk
+        ///   · 画的时候整体上移到「墨迹底边 = ASCII 基线」，这样中英文坐在同一条基线上
+        /// 只量一次、只建一个 Font，所有字共用，粗细笔画（比如破折号）不会被单独放大。
         /// </summary>
-        static Font CjkFont
+        static void EnsureCjkMetrics()
         {
-            get
+            if (_cjkFont != null) return;
+
+            int probeEm = Ui.Px(32);
+            Rectangle reference = RenderReference('国', probeEm);
+            if (reference.Height <= 0)
             {
-                if (_cjkFont == null)
-                {
-                    _cjkFont = new Font("Microsoft YaHei UI", 20f * Ui.S, FontStyle.Regular, GraphicsUnit.Pixel);
-                }
-                return _cjkFont;
+                _cjkFont = new Font("Microsoft YaHei UI", CjkInk, FontStyle.Regular, GraphicsUnit.Pixel);
+                _cjkTop = PadY;
+                _cjkAdvance = CjkInk;
+                return;
+            }
+
+            float size = probeEm * ((float)Ui.Px(CjkInk) / reference.Height);
+            size = Math.Max(6f, Math.Min(size, probeEm * 2f));
+            _cjkFont = new Font("Microsoft YaHei UI", size, FontStyle.Regular, GraphicsUnit.Pixel);
+
+            Rectangle scaled = RenderReference('国', _cjkFont);
+            int baseline = Ui.Px(PadY + AsciiBaseline);
+            _cjkTop = scaled.Height > 0 ? baseline - scaled.Bottom - 1 : PadY;
+            _cjkAdvance = scaled.Width;
+        }
+
+        /// <summary>把一个字画到临时位图上，返回它的墨迹包围盒（坐标相对位图左上角）。</summary>
+        static Rectangle RenderReference(char c, int em)
+        {
+            using (var font = new Font("Microsoft YaHei UI", em, FontStyle.Regular, GraphicsUnit.Pixel))
+            {
+                return RenderReference(c, font);
             }
         }
 
-        /// <summary>文字画布的高度：18 的行高 + 上下留白，字形不会被裁。</summary>
+        static Rectangle RenderReference(char c, Font font)
+        {
+            int side = (int)Math.Ceiling(font.Size * 3) + 8;
+            using (var probe = new Bitmap(side, side, PixelFormat.Format32bppPArgb))
+            {
+                using (Graphics scratch = Graphics.FromImage(probe))
+                {
+                    scratch.Clear(Color.Transparent);
+                    scratch.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    TextRenderer.DrawText(scratch, c.ToString(), font, new Point(0, 0), Color.White,
+                        TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                }
+                return InkBounds(probe);
+            }
+        }
+
+        /// <summary>墨迹包围盒：alpha 大于阈值的最小矩形。</summary>
+        static Rectangle InkBounds(Bitmap bitmap)
+        {
+            int minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1;
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                for (int x = 0; x < bitmap.Width; x++)
+                {
+                    if (bitmap.GetPixel(x, y).A <= 8) continue;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+            if (maxX < 0) return Rectangle.Empty;
+            return new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+        }
+
+        /// <summary>文字画布高度：18 的行高 + 上下留白。</summary>
         public static int CanvasHeight
         {
             get { return Ui.Px(Ui.GlyphH + PadY * 2); }
@@ -205,6 +271,8 @@ namespace LarpZhLauncher
             string key = color.ToArgb().ToString("X8", CultureInfo.InvariantCulture) + "|" + Ui.S + "|" + text;
             Bitmap cached;
             if (Cache.TryGetValue(key, out cached)) return cached;
+
+            EnsureCjkMetrics();
 
             var bmp = new Bitmap(Width(text), CanvasHeight, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bmp))
@@ -231,7 +299,7 @@ namespace LarpZhLauncher
             return bmp;
         }
 
-        /// <summary>ASCII：10x18 点阵，左偏 1 像素居中于 12 像素的格子，整体下移 PadY。</summary>
+        /// <summary>ASCII：10x18 点阵，左偏 1 像素居中于 12 像素的格子。</summary>
         static void DrawAscii(Graphics g, Brush brush, char c, int column)
         {
             bool[,] pixels = Font5x9.Expand(c);
@@ -249,15 +317,20 @@ namespace LarpZhLauncher
         }
 
         /// <summary>
-        /// 中文：GDI 雅黑，原始比例，水平+垂直居中于整格。
-        /// 画布高度用 CanvasHeight（含上下留白），否则 20px 字会被 18px 的画布切掉上下笔锋。
-        /// 千万别把字形拉伸到格子宽度——那样中文会被压扁。
+        /// 中文：GDI 雅黑，单一字号、单一基线（见 EnsureCjkMetrics），水平居中于自己的格子。
+        /// 上游同样是「一个字体 + 固定顶边」画过去（windows_gdi::rasterize 里 lfWidth = 0 不拉伸），
+        /// 所以标点、破折号这些细笔画不会被单独放大，也不会比汉字低一截。
         /// </summary>
         static void DrawCjk(Graphics g, Color color, char c, int column, int cells)
         {
-            var cell = new Rectangle(Ui.Px(column * Ui.CellW), 0, Ui.Px(cells * Ui.CellW), CanvasHeight);
-            TextRenderer.DrawText(g, c.ToString(), CjkFont, cell, color,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+            string text = c.ToString();
+            int advance = TextRenderer.MeasureText(g, text, _cjkFont, new Size(int.MaxValue, CanvasHeight),
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+            if (advance <= 0) advance = _cjkAdvance;
+
+            int cellWidth = Ui.Px(cells * Ui.CellW);
+            int left = Ui.Px(column * Ui.CellW) + Math.Max(0, (cellWidth - advance) / 2);
+            TextRenderer.DrawText(g, text, _cjkFont, new Point(left, _cjkTop), color,
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
     }
@@ -613,7 +686,7 @@ namespace LarpZhLauncher
     {
         readonly List<Row> _rows = new List<Row>();
         readonly List<string> _log = new List<string>();
-        readonly Dictionary<Row, Rectangle> _hit = new Dictionary<Row, Rectangle>();
+        readonly List<Rectangle> _rects = new List<Rectangle>();
 
         Page _page = Page.Main;
         int _cursor;             // 当前高亮的动作行
@@ -628,7 +701,8 @@ namespace LarpZhLauncher
         Bitmap _qr;
         Rectangle _closeBox;
         Point _dragStart;
-        bool _dragging;
+        bool _draggingTitle;
+        int _pressedItem = -1;
 
         public LauncherForm(Page page)
         {
@@ -670,7 +744,7 @@ namespace LarpZhLauncher
         void Rebuild()
         {
             _rows.Clear();
-            _hit.Clear();
+            _rects.Clear();
 
             if (_page == Page.Log) BuildLogPage();
             else if (_page == Page.About) BuildAboutPage();
@@ -682,6 +756,37 @@ namespace LarpZhLauncher
                 ClientSize = new Size(ContentWidth, Math.Max(height, Ui.Px(Ui.TitleH + Ui.RowH * 8)));
 
             ClampCursor();
+            LayoutRows();
+            Invalidate();
+        }
+
+        /// <summary>
+        /// 算好每一行的矩形。绘制和点击命中都用这一份，避免"画的位置"和"点得到的位置"错开。
+        /// </summary>
+        void LayoutRows()
+        {
+            _rects.Clear();
+            int width = ClientSize.Width;
+            int y = Ui.Px(Ui.Border);
+            foreach (Row row in _rows)
+            {
+                int height = Ui.Px(row.HeightPx);
+                _rects.Add(new Rectangle(0, y, width, height));
+                y += height;
+            }
+
+            int box = Ui.Px(Ui.GlyphH);
+            int titleTop = Ui.Px(Ui.Border);
+            _closeBox = new Rectangle(
+                width - Ui.Px(Ui.Margin) - box,
+                titleTop + (Ui.Px(Ui.TitleH) - box) / 2,
+                box, box);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutRows();
             Invalidate();
         }
 
@@ -834,14 +939,10 @@ namespace LarpZhLauncher
                 g.FillRectangle(border, width - one, 0, one, ClientSize.Height);
             }
 
-            int y = one;
-            foreach (Row row in _rows)
+            for (int i = 0; i < _rows.Count && i < _rects.Count; i++)
             {
-                int height = Ui.Px(row.HeightPx);
-                var rect = new Rectangle(0, y, width, height);
-                DrawRow(g, row, rect);
-                if (row.Kind == RowKind.Item) _hit[row] = rect;
-                y += height;
+                var rect = new Rectangle(0, _rects[i].Y, width, _rects[i].Height);
+                DrawRow(g, _rows[i], rect);
             }
         }
 
@@ -922,10 +1023,8 @@ namespace LarpZhLauncher
 
         void DrawCloseBox(Graphics g, Rectangle titleRect)
         {
-            int size = Ui.Px(Ui.GlyphH);
-            _closeBox = new Rectangle(titleRect.Right - Ui.Px(Ui.Margin) - size,
-                titleRect.Y + (titleRect.Height - size) / 2, size, size);
-            DrawText(g, "X", _closeBox.X - Ui.Px(Ui.CellW + 1), titleRect, Ui.Dim);
+            // _closeBox 已经在 LayoutRows 里算好，这里只负责画
+            DrawText(g, "X", _closeBox.X - Ui.Px(3 * Ui.CellW), titleRect, Ui.Dim);
         }
 
         void DrawQr(Graphics g, Rectangle rect)
@@ -973,7 +1072,7 @@ namespace LarpZhLauncher
         {
             base.OnMouseMove(e);
 
-            if (_dragging)
+            if (_draggingTitle && (e.Button & MouseButtons.Left) != 0)
             {
                 Point delta = new Point(e.X - _dragStart.X, e.Y - _dragStart.Y);
                 Location = new Point(Location.X + delta.X, Location.Y + delta.Y);
@@ -996,49 +1095,63 @@ namespace LarpZhLauncher
 
             if (_closeBox.Contains(e.Location)) { RequestClose(); return; }
 
-            int titleBottom = Ui.Px(Ui.Border) + Ui.Px(Ui.TitleH);
-            if (e.Y < titleBottom)
+            if (e.Y < Ui.Px(Ui.Border) + Ui.Px(Ui.TitleH))
             {
-                _dragging = true;
+                _draggingTitle = true;
                 _dragStart = e.Location;
                 return;
             }
 
             int index = HitItem(e.Location);
-            if (index >= 0)
-            {
-                _cursor = index;
-                Invalidate();
-            }
+            if (index < 0) return;
+
+            // 先记下按在哪个动作上，抬起时同一个位置才执行（按住拖走就取消）
+            _cursor = index;
+            _pressedItem = index;
+            Invalidate();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (!_dragging) return;
-            _dragging = false;
 
-            Point moved = new Point(e.X - _dragStart.X, e.Y - _dragStart.Y);
-            if (Math.Abs(moved.X) < 3 && Math.Abs(moved.Y) < 3)
+            if (_draggingTitle)
             {
+                _draggingTitle = false;
                 int index = HitItem(e.Location);
-                if (index >= 0) { _cursor = index; Activate(_rows[index].Action); }
+                if (index >= 0) { _cursor = index; Invalidate(); }
+                return;
+            }
+
+            if (_pressedItem < 0) return;
+
+            int pressed = _pressedItem;
+            _pressedItem = -1;
+
+            int released = HitItem(e.Location);
+            if (released < 0 || released != pressed) return;
+
+            // 只有没拖动才当作点击
+            if (_rows.Count > pressed)
+            {
+                _cursor = pressed;
+                Activate(_rows[pressed].Action);
             }
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            _dragging = false;
+            _draggingTitle = false;
+            _pressedItem = -1;
         }
 
         int HitItem(Point point)
         {
-            for (int i = 0; i < _rows.Count; i++)
+            for (int i = 0; i < _rows.Count && i < _rects.Count; i++)
             {
                 if (_rows[i].Kind != RowKind.Item) continue;
-                Rectangle rect;
-                if (_hit.TryGetValue(_rows[i], out rect) && rect.Contains(point)) return i;
+                if (_rects[i].Contains(point)) return i;
             }
             return -1;
         }
