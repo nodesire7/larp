@@ -81,7 +81,7 @@ Larp\
 > **是不是每次都该用 `series-s.cmd` 或 `series-x.cmd` 启动？**
 > 是的！**不要**直接双击 `larp.exe` —— `series-s.cmd` 和 `series-x.cmd` 会设置 `LARP_CACHE_DIR`、`LARP_DATA_DIR`、`LARP_DLSS_PATH` 和 `LARP_FSR_PATH`。你可以右键 `series-s.cmd` 或 `series-x.cmd`，选择 **发送到 > 桌面快捷方式**，以后一键启动。
 >
-> **想给键鼠、Xbox 手柄、PlayStation 手柄各做一个一键启动？** 见 [启动器说明](../launchers/README.md)：本汉化包已经提供 5 个中文启动器；上游仓库的 `docs/launchers/` 里另有纯 ASCII 的 `.bat` 模板，可按屏显提示（`keys` / `xbox` / `playstation` + DualSense 自适应扳机）自行定制。
+> **想给键鼠、Xbox 手柄、PlayStation 手柄各做一个一键启动？** 本汉化包自带的中文启动器已经把这些一次做完了（`LARP_PROMPTS=auto`，按所连手柄自动切换屏显）。想自己定制的话，上游仓库 `docs/launchers/` 里另有纯 ASCII 的 `.bat` 模板，可按 `keys` / `xbox` / `playstation` + DualSense 自适应扳机自行改写。
 
 ### 第 5 步 — 启动时请等着色器预编译完成！
 首次启动（或清空 `Larp\cache` 之后），窗口顶部的管线编译计数没到 100% 之前，**所有键盘、鼠标和手柄输入都会被刻意屏蔽**。等 `play.log` 打出下面这行：
@@ -96,7 +96,7 @@ pipelines: every queued one is made, the title gets its input
 
 - **驱动更新（v1.1.7+）：** 原生 Windows 管线缓存会按适配器、驱动版本和 PIX 模式自动分目录存放（`cache\pipelines\blobs-windows-v1-<adapter>-<driver>-plain`，PR #376），所以更新驱动只会新建一个干净文件夹，不会和旧的 blob 撞车。你可以删掉旧驱动文件夹（或历史遗留的 `cache\pipelines\blobs\` 文件夹），回收大约 6 GB 空间。
 - **把管线缓存挪到别的盘（#512）：** 设置 `LARP_PIPELINE_CACHE_DIR=D:\larp-pipelines`，或者在 `data\7952987A\settings.ini` 里加一行 `pipeline_cache_dir = D:\larp-pipelines`。
-- **让 Windows 上的首次编译更快：** 可以运行 [3-可选-Defender白名单.cmd](../launchers/3-可选-Defender白名单.cmd)（Windows 压缩包里附带），把 `cache\pipelines` 排除在杀毒软件的实时扫描之外。
+- **让 Windows 上的首次编译更快：** 可以在启动器里选 **「Defender 白名单」**（Windows 压缩包里附带），把 `cache\pipelines` 排除在杀毒软件的实时扫描之外。
 - **删掉 `Larp\cache` 永远不会动到你的存档** —— 存档始终在 `Larp\data\` 里。
 
 ---

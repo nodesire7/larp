@@ -57,7 +57,7 @@
   4. 16 GB 内存的机器，请确保 Windows 的**页面文件（虚拟内存）**开在 SSD 上（系统托管，或 16–32 GB）。
 - **到新区域时卡顿 / 掉帧：**
   - 升到 **v1.1.8+**，它修掉了主机内存渐进泄漏（`#795`/`#826`）、去掉了会卡住 5 秒的 GPU 稳定（settle）停顿（`#464`），并把 XMA 音频解码与混音器阻塞解耦（`#515` + `LARP_AUDIO_LOCK=1`）。
-  - 确保游戏和 `Larp\cache` 都在 **NVMe SSD** 上（可以用 `LARP_PIPELINE_CACHE_DIR` 或 `settings.ini` 里的 `pipeline_cache_dir` 把 `cache\pipelines` 挪到另一块 SSD），另外可以运行 [3-可选-Defender白名单.cmd](../launchers/3-可选-Defender白名单.cmd)，别让 Windows Defender 去扫那 75,000 次 `.blob` 写入。
+  - 确保游戏和 `Larp\cache` 都在 **NVMe SSD** 上（可以用 `LARP_PIPELINE_CACHE_DIR` 或 `settings.ini` 里的 `pipeline_cache_dir` 把 `cache\pipelines` 挪到外一块 SSD），外外可以在启动器里选 **「Defender 白名单」**，别让 Windows Defender 去扫那 75,000 次 `.blob` 写入。
   - 从 **v1.1.7（#376）** 起，原生 Windows 缓存会按显卡和驱动版本自动分目录（`blobs-windows-v1-...`），更新显卡驱动后不用再手动清 `cache\`（不过更新完可以删掉旧的遗留 `cache\pipelines\blobs\` 文件夹，回收约 6 GB）。
 
 ---

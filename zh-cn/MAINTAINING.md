@@ -22,31 +22,32 @@
 ## 二、目录职责
 
 ```text
-zh-cn/
+zh-cn/                          文档与工具（随包发布，进 Larp\zh-cn\）
 ├── README.md            用户总入口：安装、显存对应表、故障速查、文档索引
 ├── AUTHOR.md            作者信息、网盘、二维码、转载规则、上游致谢
 ├── MAINTAINING.md       本文件
 ├── assets/
 │   ├── gbtgame-qr.png   网盘二维码（640px 卡片，含中文说明）
-│   └── gbtgame-qr.svg   矢量版，印刷用
-├── launchers/
-│   ├── README.md        启动器说明
-│   ├── launcher.ps1     ★ 唯一的中文启动逻辑（5 个动作）
-│   ├── 1-选择游戏目录.cmd
-│   ├── 2-启动-系列X.cmd
-│   ├── 2-启动-系列S.cmd
-│   ├── 3-可选-Defender白名单.cmd
-│   └── 4-修复-NVIDIA着色器堆.cmd
+│   ├── gbtgame-qr.svg   矢量版，印刷用
+│   └── launcher-*.png   启动器界面截图（主菜单 / 日志 / 关于）
 ├── docs/                7 篇中文文档（对应上游 docs/ 的 7 个文件）
 └── tools/
     ├── sync-upstream.ps1       合并上游（fetch + merge + 校验）
     ├── check-locales.ps1       检查界面文案翻译有没有落后
-    ├── package-zh.ps1          官方包 + 汉化 → 可发布 ZIP
-    ├── normalize-encodings.ps1 统一编码/换行（防乱码）
+    ├── package-zh.ps1          官方包 + 启动器 + 文档 → 可发布 ZIP
+    ├── normalize-encodings.ps1 统一编码/换行（防乱码；只查 zh-cn\）
     └── make-qr.py              重新生成网盘二维码
+
+tools/launcher/                 启动器源码（不进游戏目录，产物才进）
+├── Launcher.cs          ★ 界面 + 启动逻辑，唯一要改的文件
+├── Font5x9.cs           上游 5×9 点阵字体（由 make-font.py 生成，别手改）
+├── make-font.py         从上游 crates/larp-gpu/src/overlay/font.rs 重新生成
+├── app.ico              图标
+├── build.ps1            编译脚本（用 Windows 自带的 csc.exe，不需要 SDK）
+└── bin/                 产物：GTA6中文启动器.exe（已 gitignore）
 ```
 
-5 个 `.cmd` 都是 4 行的薄壳，真正逻辑只在 `launcher.ps1` 一处。想改提示语、加功能，只动 `launcher.ps1`。
+**游戏目录里只放一个 exe。** 源码、脚本、构建产物全部在仓库里，`package-zh.ps1` 只把编译好的 exe 和 `zh-cn\` 文档塞进发布包。
 
 ## 三、跟随上游更新
 
@@ -75,7 +76,7 @@ git push origin zh-cn
 ### 上游更新后要额外留意三件事
 
 1. **界面新增文案** → 跑 `check-locales.ps1`。缺的键在游戏里会显示英文，用中文提示补上（或等上游补）。
-2. **`bin\launch.ps1` 改了启动流程** → 我们的启动器是**调用**它而不是复制它，所以自动跟随。但如果它新增了必填的 `options.ini` 键，中文启动器的摘要显示可能没跟上（只是显示不全，不影响启动）。
+2. **`bin\launch.ps1` 改了启动流程 / 新增 `LARP_*` 变量** → 启动器是**照着它**设环境变量的（`LaunchPlan.Build`），不是调用它。上游加了新的必填变量时，要跟着改 `Launcher.cs` 里的 `LaunchPlan.Build`，否则新功能会缺参数。核对办法：`--dry-run` 输出的 `env.*` / `arguments=` 与上游 `bin\launch.ps1` 逐项比对。
 3. **`docs/` 某篇大改** → 对应中文译本要跟着改。用 `git log --oneline -- docs/<文件>` 看改动，**只改受影响段落**，别整篇重排。
 
 ## 四、编码规则（乱码全部来自这里）
@@ -133,7 +134,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\package-zh.ps1 `
 - [ ] `normalize-encodings.ps1 -Check` 通过
 - [ ] `check-locales.ps1` 通过（或已知缺失项是上游新加的）
 - [ ] `package-zh.ps1` 打包成功，ZIP 里 `Larp\zh-cn\` 和 `Larp\使用说明-简体中文.txt` 都在
-- [ ] 解压新包，实测：`1-选择游戏目录.cmd` → `2-启动-系列X.cmd`（能到着色器编译画面即可）
+- [ ] 解压新包，实测：双击 `GTA6中文启动器.exe` → 「选择游戏目录」→「启动游戏（Xbox Series X）」（能到着色器编译画面即可）
 - [ ] `README.md` / `AUTHOR.md` 里的作者信息、网盘地址、二维码是对的
 - [ ] 网盘说明里带上版本号、SHA-256、更新日期
 
