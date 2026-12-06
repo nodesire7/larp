@@ -901,6 +901,14 @@ namespace LarpZhLauncher
                 box, box);
         }
 
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            // 窗口一出现就抢到前台，避免第一次点击只用于激活窗口
+            Activate();
+            BringToFront();
+        }
+
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
