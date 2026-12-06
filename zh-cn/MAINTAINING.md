@@ -142,4 +142,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File zh-cn\tools\package-zh.ps1 `
 
 1. **启动时会有 3 行英文**（`game:` / `options.ini:` / `log:`）。这是上游 `bin\launch.ps1` 自己的输出。选择保留它，是为了让启动逻辑始终等于上游（上游改了行为我们自动跟随），也方便用户拿这几行去对照上游文档。中文启动器会在前后补上中文摘要和中文退出码解释。
 2. **界面中文依赖上游 `locales/zh-CN.json`**，我们不改它。所以上游补译 = 我们自动受益；上游新增文案未译 = 我们靠 `check-locales.ps1` 发现并提示。
-3. **不改上游 `README.md`**，所以 fork 首页仍是英文。中文入口放在根目录 [`README.zh-CN.md`](../README.zh-CN.md) 和这里，用户从网盘拿到的是 `Larp\使用说明-简体中文.txt`。
+3. **不改上游 `README.md`**，所以 fork 首页仍是英文。中文入口放在根目录 `README.zh-CN.md`（仓库根目录） 和这里，用户从网盘拿到的是 `Larp\使用说明-简体中文.txt`。

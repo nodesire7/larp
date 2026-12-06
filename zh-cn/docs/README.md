@@ -4,13 +4,13 @@
 
 | 中文文档 | 对应上游原文 | 一句话说明 |
 |---|---|---|
-| [setup-and-quickstart.md](setup-and-quickstart.md) | [`docs/setup-and-quickstart.md`](../../docs/setup-and-quickstart.md) | 文件夹结构、首次启动、显存对应表、存档迁移、AmericasLauncher |
-| [releases.md](releases.md) | [`docs/releases.md`](../../docs/releases.md) | Stable / AMD / Linux 通道怎么选，FULL 与 UPDATE 的区别，缓存标签与 SHA-256 校验 |
-| [troubleshooting-and-crashes.md](troubleshooting-and-crashes.md) | [`docs/troubleshooting-and-crashes.md`](../../docs/troubleshooting-and-crashes.md) | 逐个退出码对症下药，含寄存器/偏移表 |
-| [controls-and-input.md](controls-and-input.md) | [`docs/controls-and-input.md`](../../docs/controls-and-input.md) | 键鼠、手柄、DualSense、`controls.ini`、`mods\` 加载 |
-| [faq.md](faq.md) | [`docs/faq.md`](../../docs/faq.md) | 为什么内存/FPS 更好、光追与分辨率默认值、8 GB 闪退等 |
-| [environment-variables.md](environment-variables.md) | [`docs/environment-variables.md`](../../docs/environment-variables.md) | 全部 `larp.exe` 子命令与 `LARP_*` 开关 |
-| [controls.example.ini](controls.example.ini) | [`docs/controls.example.ini`](../../docs/controls.example.ini) | 自定义键位模板（注释已中文，键名与取值原样） |
+| [setup-and-quickstart.md](setup-and-quickstart.md) | [`docs/setup-and-quickstart.md`](https://github.com/gamingwithhomie/larp/blob/main/docs/setup-and-quickstart.md) | 文件夹结构、首次启动、显存对应表、存档迁移、AmericasLauncher |
+| [releases.md](releases.md) | [`docs/releases.md`](https://github.com/gamingwithhomie/larp/blob/main/docs/releases.md) | Stable / AMD / Linux 通道怎么选，FULL 与 UPDATE 的区别，缓存标签与 SHA-256 校验 |
+| [troubleshooting-and-crashes.md](troubleshooting-and-crashes.md) | [`docs/troubleshooting-and-crashes.md`](https://github.com/gamingwithhomie/larp/blob/main/docs/troubleshooting-and-crashes.md) | 逐个退出码对症下药，含寄存器/偏移表 |
+| [controls-and-input.md](controls-and-input.md) | [`docs/controls-and-input.md`](https://github.com/gamingwithhomie/larp/blob/main/docs/controls-and-input.md) | 键鼠、手柄、DualSense、`controls.ini`、`mods\` 加载 |
+| [faq.md](faq.md) | [`docs/faq.md`](https://github.com/gamingwithhomie/larp/blob/main/docs/faq.md) | 为什么内存/FPS 更好、光追与分辨率默认值、8 GB 闪退等 |
+| [environment-variables.md](environment-variables.md) | [`docs/environment-variables.md`](https://github.com/gamingwithhomie/larp/blob/main/docs/environment-variables.md) | 全部 `larp.exe` 子命令与 `LARP_*` 开关 |
+| [controls.example.ini](controls.example.ini) | [`docs/controls.example.ini`](https://github.com/gamingwithhomie/larp/blob/main/docs/controls.example.ini) | 自定义键位模板（注释已中文，键名与取值原样） |
 
 ## 怎么用这些文档
 
