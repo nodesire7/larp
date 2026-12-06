@@ -33,6 +33,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("GTA6 中文启动器")]
@@ -40,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.2.3.0")]
-[assembly: AssemblyFileVersion("1.2.3.0")]
+[assembly: AssemblyVersion("1.2.4.0")]
+[assembly: AssemblyFileVersion("1.2.4.0")]
 
 namespace LarpZhLauncher
 {
@@ -53,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.2.3";
+        public const string Version = "1.2.4";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }
@@ -90,6 +91,7 @@ namespace LarpZhLauncher
         public static readonly Color FixedTone = Color.FromArgb(228, 182, 100);
         public static readonly Color Now = Color.FromArgb(132, 204, 148);
         public static readonly Color Later = Color.FromArgb(212, 170, 112);
+        public static readonly Color Error = Color.FromArgb(226, 124, 124);
     }
 
     /// <summary>字符宽度：中文（含全角标点）占两格，其余一格 —— 与上游 i18n::char_width 一致。</summary>
@@ -734,6 +736,147 @@ namespace LarpZhLauncher
         }
     }
 
+    /// <summary>一条整理好的日志：显示文字 + 颜色。</summary>
+    internal sealed class LogRow
+    {
+        public string Text;
+        public Color Tone;
+
+        public LogRow(string text, Color tone) { Text = text; Tone = tone; }
+    }
+
+    /// <summary>
+    /// 把 larp.exe 的输出整理成人能看的样子：
+    ///   · 去掉 ANSI 颜色转义（play.log 里每行好几个 ESC[..m，直接显示就是一堆 [2m）
+    ///   · 识别 tracing 行 `2026-12-06T16:14:13.005863Z  INFO larp::mods: ...`，
+    ///     压成 `16:14:13 INFO winmm.dll path=...`
+    ///   · 按空格断词折行，续行缩进对齐到正文，不再是字符级硬切
+    ///   · 按级别上色：INFO 常规、WARN 橙、ERROR 红、DEBUG/TRACE 灰
+    /// </summary>
+    internal static class LogFormat
+    {
+        static readonly Regex Ansi = new Regex("\u001B\\[[0-9;?]*[A-Za-z]", RegexOptions.Compiled);
+        static readonly Regex Tracing = new Regex(
+            @"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?Z\s+(\w+)\s+([\w:]+):\s?(.*)$",
+            RegexOptions.Compiled);
+
+        public static string Strip(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return "";
+            string clean = Ansi.Replace(line, string.Empty).Replace("\r", "");
+            var builder = new StringBuilder(clean.Length);
+            foreach (char c in clean)
+            {
+                if (c == '\t') builder.Append("    ");
+                else if (!char.IsControl(c)) builder.Append(c);
+            }
+            return builder.ToString().TrimEnd();
+        }
+
+        /// <summary>整理一行，返回它要占的显示行（已折行）。</summary>
+        public static void Append(string rawLine, int width, Color normal, Color warning, Color error, Color quiet,
+            List<LogRow> into)
+        {
+            string line = Strip(rawLine);
+            if (line.Length == 0)
+            {
+                into.Add(new LogRow("", normal));
+                return;
+            }
+
+            string prefix = "";
+            string message = line;
+            Color tone = normal;
+
+            Match match = Tracing.Match(line);
+            if (match.Success)
+            {
+                string time = match.Groups[2].Value;
+                string level = match.Groups[3].Value.ToUpperInvariant();
+                message = match.Groups[5].Value;
+
+                if (level == "ERROR" || level == "WARN") tone = level == "ERROR" ? error : warning;
+                else if (level == "DEBUG" || level == "TRACE") tone = quiet;
+
+                string shortLevel = level.Length > 5 ? level.Substring(0, 5) : level.PadRight(5);
+                prefix = time + " " + shortLevel + " ";
+            }
+
+            int indent = prefix.Length > 0 ? Glyphs.Cells(prefix) : 0;
+            int body = Math.Max(12, width - indent);
+
+            List<string> pieces = WrapWords(message, body);
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                if (i == 0) into.Add(new LogRow(prefix + pieces[i], tone));
+                else into.Add(new LogRow(new string(' ', indent) + pieces[i], tone));
+            }
+        }
+
+        /// <summary>按空格断词折行；单词本身超长时才硬切。</summary>
+        public static List<string> WrapWords(string text, int width)
+        {
+            var lines = new List<string>();
+            if (string.IsNullOrEmpty(text)) { lines.Add(""); return lines; }
+
+            var current = new StringBuilder();
+            int used = 0;
+            foreach (string word in text.Split(' '))
+            {
+                int wordCells = Glyphs.Cells(word);
+                if (current.Length == 0)
+                {
+                    if (wordCells <= width) { current.Append(word); used = wordCells; continue; }
+                    // 单个单词比整行还长：硬切
+                    string rest = word;
+                    while (Glyphs.Cells(rest) > width)
+                    {
+                        string head;
+                        string tail;
+                        Glyphs.Split(rest, width, out head, out tail);
+                        if (head.Length == 0) break;
+                        lines.Add(head);
+                        rest = tail;
+                    }
+                    current.Append(rest);
+                    used = Glyphs.Cells(rest);
+                    continue;
+                }
+
+                if (used + 1 + wordCells <= width)
+                {
+                    current.Append(' ').Append(word);
+                    used += 1 + wordCells;
+                }
+                else
+                {
+                    lines.Add(current.ToString());
+                    current.Length = 0;
+                    used = 0;
+                    if (wordCells <= width) { current.Append(word); used = wordCells; }
+                    else
+                    {
+                        string rest = word;
+                        while (Glyphs.Cells(rest) > width)
+                        {
+                            string head;
+                            string tail;
+                            Glyphs.Split(rest, width, out head, out tail);
+                            if (head.Length == 0) break;
+                            lines.Add(head);
+                            rest = tail;
+                        }
+                        current.Append(rest);
+                        used = Glyphs.Cells(rest);
+                    }
+                }
+            }
+            if (current.Length > 0) lines.Add(current.ToString());
+            if (lines.Count == 0) lines.Add("");
+            return lines;
+        }
+    }
+
     internal enum RowKind { Title, Info, Item, Rule, Hint, Spacer, Image, TextLine }
 
     internal sealed class Row
@@ -793,7 +936,7 @@ namespace LarpZhLauncher
     {
         readonly List<Row> _rows = new List<Row>();
         readonly List<string> _log = new List<string>();
-        readonly List<string> _logView = new List<string>();   // 折行后的显示行
+        readonly List<LogRow> _logView = new List<LogRow>();   // 整理后的显示行（带颜色）
         readonly List<Rectangle> _rects = new List<Rectangle>();
 
         Page _page = Page.Main;
@@ -944,6 +1087,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Item("Defender 白名单", "可选，编译更快", "defender"));
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("运行日志", _process == null ? "" : "运行中", "log"));
+            _rows.Add(Row.Item("导出运行日志", "写入 logs 目录", "export"));
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
 
@@ -1068,12 +1212,20 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("移除排除项", "", "dlg:def:remove"));
                 _rows.Add(Row.Item("取消", "", "dlg:cancel"));
             }
+            else if (dialog.Mode == "export")
+            {
+                _rows.Add(Row.Item("打开所在文件夹", "", "dlg:reveal"));
+                _rows.Add(Row.Item("确定", "", "dlg:ok"));
+            }
             else
             {
                 _rows.Add(Row.Item("确定", "", "dlg:ok"));
             }
 
-            _rows.Add(Row.Hint("↑↓ 选择   Enter 确认   Esc 取消"));
+            bool cancelling = dialog.Mode == "heap" || dialog.Mode == "defender";
+            _rows.Add(Row.Hint(cancelling
+                ? "↑↓ 选择   Enter 确认   Esc 取消"
+                : "↑↓ 选择   Enter 确认   Esc 关闭"));
             _status = "";
             _statusTone = Ui.Dim;
         }
@@ -1127,20 +1279,68 @@ namespace LarpZhLauncher
             for (int i = 0; i < LogVisibleLines; i++)
             {
                 int index = start + i;
-                _rows.Add(Row.LogLine(index < end ? _logView[index] : "", Ui.Text));
+                if (index < end) _rows.Add(Row.LogLine(_logView[index].Text, _logView[index].Tone));
+                else _rows.Add(Row.LogLine("", Ui.Text));
             }
 
-            _rows.Add(Row.Hint("↑↓ 滚动   PgUp/PgDn 翻页   Esc 返回"));
+            _rows.Add(Row.Hint("↑↓ 滚动   F2 导出   Esc 返回"));
             _status = total == 0 ? "还没有输出" : ((start + 1) + "-" + end + " / " + total);
             if (_logOffset > 0) _status += " ↑";
             _statusTone = _logOffset > 0 ? Ui.Later : Ui.Dim;
         }
 
         /// <summary>把新输出折行后追加到显示行，长行不再被截断。</summary>
+        /// <summary>整理一行并追加到显示区。</summary>
         void AppendLogView(string line)
         {
-            foreach (string wrapped in Glyphs.Wrap(line, Math.Max(16, Columns - 4), 4))
-                _logView.Add(wrapped);
+            LogFormat.Append(line, Math.Max(20, Columns - 4), Ui.Text, Ui.Later, Ui.Error, Ui.Dim, _logView);
+        }
+
+        /// <summary>一键导出：把整理前的原始行（去掉 ANSI）写成一个带抬头的 txt。</summary>
+        void ExportLog()
+        {
+            string dir = _larpRoot == null ? null : Path.Combine(_larpRoot, "logs");
+            if (dir == null)
+            {
+                ShowMessage("导出日志", "还没找到 Larp 运行时，无法确定导出位置。");
+                return;
+            }
+
+            if (_log.Count == 0)
+            {
+                ShowMessage("导出日志", "还没有任何输出。先启动一次游戏再来导出。");
+                return;
+            }
+
+            try { Directory.CreateDirectory(dir); } catch { }
+
+            string file = Path.Combine(dir, "launcher-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+            var builder = new StringBuilder();
+            builder.AppendLine("larp 启动器 v" + AppInfo.Version + " 日志导出");
+            builder.AppendLine("时间     : " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            builder.AppendLine("兼容层   : " + (_larpRoot ?? "(未知)"));
+            builder.AppendLine("游戏目录 : " + (_gameDir ?? "(未设置)"));
+            builder.AppendLine("汉化     : " + AppInfo.Author + " / " + AppInfo.NetDiskText);
+            builder.AppendLine(new string('-', 64));
+            foreach (string raw in _log) builder.AppendLine(LogFormat.Strip(raw));
+
+            try
+            {
+                File.WriteAllText(file, builder.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                ShowMessage("导出日志", "写入失败：" + ex.Message);
+                return;
+            }
+
+            var dialog = new DialogPage();
+            dialog.Mode = "export";
+            dialog.Title = "导出日志";
+            dialog.Body.Add("已导出 " + _log.Count + " 行：");
+            dialog.Body.Add(file);
+            dialog.Path = dir;
+            OpenDialog(dialog);
         }
 
         void BuildAboutPage()
@@ -1439,6 +1639,10 @@ namespace LarpZhLauncher
                     MoveCursor(1);
                     return true;
 
+                case Keys.F2:
+                    ExportLog();
+                    return true;
+
                 case Keys.PageUp:
                     ScrollLog(LogVisibleLines);
                     return true;
@@ -1523,6 +1727,7 @@ namespace LarpZhLauncher
                 case "heap": ShowHeapDialog(); break;
                 case "defender": ShowDefenderDialog(); break;
                 case "log": _page = Page.Log; Rebuild(); break;
+                case "export": ExportLog(); break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
                 case "about": _page = Page.About; Rebuild(); break;
             }
@@ -1644,6 +1849,12 @@ namespace LarpZhLauncher
                     _cursor = -1;
                     Rebuild();
                 }
+                return;
+            }
+
+            if (code == "reveal")
+            {
+                try { Process.Start("explorer.exe", "/select,\"" + Path.Combine(_dialog.Path, "") + "\""); } catch { }
                 return;
             }
 
