@@ -40,8 +40,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 namespace LarpZhLauncher
 {
@@ -53,7 +53,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.2.1";
+        public const string Version = "1.2.2";
         public const string GameExe = "game_scarlett_master.exe";
         public const string LarpExe = "larp.exe";
     }
@@ -203,7 +203,7 @@ namespace LarpZhLauncher
         public const int AsciiBaseline = 14;
 
         /// <summary>中文墨迹的目标高度（未缩放）。和 18px 的字形带、14px 的大写高搭配起来最接近游戏内观感。</summary>
-        const int CjkInk = 17;
+        const int CjkInk = 14;
 
         static readonly Dictionary<string, Bitmap> Cache = new Dictionary<string, Bitmap>();
         static readonly Dictionary<string, int[]> PaddingCache = new Dictionary<string, int[]>();
@@ -237,7 +237,9 @@ namespace LarpZhLauncher
 
             Rectangle scaled = RenderReference('国', _cjkFont);
             int baseline = Ui.Px(PadY + AsciiBaseline);
-            _cjkTop = scaled.Height > 0 ? baseline - scaled.Bottom - 1 : PadY;
+            _cjkTop = scaled.Height > 0 ? baseline - scaled.Bottom : PadY;
+            // 别让字顶被画布裁掉
+            if (scaled.Height > 0 && scaled.Top + _cjkTop < 0) _cjkTop = -scaled.Top;
             _cjkAdvance = scaled.Width;
         }
 
@@ -283,6 +285,37 @@ namespace LarpZhLauncher
             }
             if (maxX < 0) return Rectangle.Empty;
             return new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+        }
+
+        /// <summary>调试用：把中文的度量打出来，便于核对基线。</summary>
+        public static string Describe()
+        {
+            EnsureCjkMetrics();
+            var report = new System.Text.StringBuilder();
+            report.Append("ui_scale=").Append(Ui.S).Append('\n');
+            report.Append("font_px=").Append(_cjkFont == null ? -1 : _cjkFont.Size).Append('\n');
+            report.Append("cjk_top=").Append(_cjkTop).Append('\n');
+            report.Append("canvas_h=").Append(CanvasHeight).Append('\n');
+            report.Append("baseline=").Append(Ui.Px(PadY + AsciiBaseline)).Append('\n');
+
+            Rectangle reference = RenderReference('含', _cjkFont);
+            report.Append("han_ink=").Append(reference.X).Append(',').Append(reference.Y).Append(',')
+                  .Append(reference.Width).Append(',').Append(reference.Height).Append('\n');
+            report.Append("han_ink_bottom_at=").Append(_cjkTop + reference.Bottom).Append('\n');
+
+            Bitmap sample = Render("含 game", Ui.Text);
+            int minY = int.MaxValue, maxY = -1;
+            for (int y = 0; y < sample.Height; y++)
+            {
+                for (int x = 0; x < sample.Width; x++)
+                {
+                    if (sample.GetPixel(x, y).A <= 8) continue;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+            report.Append("sample_ink=").Append(minY).Append("..").Append(maxY).Append('\n');
+            return report.ToString();
         }
 
         /// <summary>文字画布高度：18 的行高 + 上下留白。</summary>
@@ -783,6 +816,7 @@ namespace LarpZhLauncher
         Rectangle _closeBox;
         Point _dragStart;
         bool _draggingTitle;
+        bool _closeHover;
 
         public LauncherForm(Page page)
         {
@@ -859,7 +893,7 @@ namespace LarpZhLauncher
                 y += height;
             }
 
-            int box = Ui.Px(Ui.GlyphH);
+            int box = Ui.Px(Ui.GlyphH + 6);
             int titleTop = Ui.Px(Ui.Border);
             _closeBox = new Rectangle(
                 width - Ui.Px(Ui.Margin) - box,
@@ -896,8 +930,8 @@ namespace LarpZhLauncher
             _rows.Add(Row.Item("启动游戏（Xbox Series X）", "16 GB 及以上显存", "launch-x"));
             _rows.Add(Row.Item("启动游戏（Xbox Series S）", "8–12 GB 显存", "launch-s"));
             _rows.Add(Row.Line());
-            _rows.Add(Row.Item("选择游戏目录", "含 " + AppInfo.GameExe, "choose"));
-            _rows.Add(Row.Item("重新定位兼容层", "含 bin\\larp.exe", "relocate"));
+            _rows.Add(Row.Item("选择游戏目录", AppInfo.GameExe, "choose"));
+            _rows.Add(Row.Item("重新定位兼容层", "bin\\larp.exe", "relocate"));
             _rows.Add(Row.Item("修复 NVIDIA 着色器堆", "0x887A0005", "heap"));
             _rows.Add(Row.Item("Defender 白名单", "可选，编译更快", "defender"));
             _rows.Add(Row.Line());
@@ -1247,8 +1281,10 @@ namespace LarpZhLauncher
 
         void DrawCloseBox(Graphics g, Rectangle titleRect)
         {
-            // _closeBox 已经在 LayoutRows 里算好，这里只负责画
-            DrawText(g, "X", _closeBox.X - Ui.Px(3 * Ui.CellW), titleRect, Ui.Dim);
+            // 画的位置必须就是可点的位置：之前这里往左偏了 3 格，看到 ✕ 却点不到
+            int glyph = Ui.Px(10);
+            int x = _closeBox.X + (_closeBox.Width - glyph) / 2;
+            DrawText(g, "X", x, titleRect, _closeHover ? Ui.Heading : Ui.Dim);
         }
 
         void DrawQr(Graphics g, Rectangle rect)
@@ -1320,6 +1356,9 @@ namespace LarpZhLauncher
                 Location = new Point(Location.X + delta.X, Location.Y + delta.Y);
                 return;
             }
+
+            bool overClose = _closeBox.Contains(e.Location);
+            if (overClose != _closeHover) { _closeHover = overClose; Invalidate(); }
 
             if (_page != Page.Main) return;
             int index = HitItem(e.Location);
@@ -1961,6 +2000,12 @@ namespace LarpZhLauncher
             {
                 if (args[0] == "--task") { RunTask(args); return; }
                 if (args[0] == "--selftest") { SelfTest(args.Length > 1 ? args[1] : null); return; }
+                if (args[0] == "--metrics")
+                {
+                    string target = args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "larp-metrics.txt");
+                    File.WriteAllText(target, TextCache.Describe(), new UTF8Encoding(false));
+                    return;
+                }
                 if (args[0] == "--dry-run") { DryRun(args.Length > 1 ? args[1] : null, args.Length > 2 && args[2] == "--series-s"); return; }
             }
 
