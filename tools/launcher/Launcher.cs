@@ -70,7 +70,7 @@ namespace LarpZhLauncher
         public const int Margin = 20;
         public const int Border = 1;
 
-        public const int Columns = 56;
+        public const int Columns = 64;
 
         /// <summary>整块画面的缩放倍数，按 DPI 取整（与上游按输出高度取整同理）。</summary>
         public static int S = 1;
@@ -119,6 +119,27 @@ namespace LarpZhLauncher
             return total;
         }
 
+        /// <summary>按格数把文字切成两段（第二段可能是空串），用于把长路径换行显示完整。</summary>
+        public static void Split(string text, int firstCells, out string head, out string rest)
+        {
+            var headBuilder = new StringBuilder();
+            var restBuilder = new StringBuilder();
+            int used = 0;
+            bool inRest = false;
+            foreach (char c in text)
+            {
+                int width = Cells(c);
+                if (!inRest && used + width > firstCells)
+                {
+                    inRest = true;
+                }
+                if (inRest) restBuilder.Append(c);
+                else { headBuilder.Append(c); used += width; }
+            }
+            head = headBuilder.ToString();
+            rest = restBuilder.ToString();
+        }
+
         /// <summary>按格数截断，尾部换成 ".."。</summary>
         public static string Fit(string text, int maxCells)
         {
@@ -140,12 +161,15 @@ namespace LarpZhLauncher
     /// <summary>把一段文字画成位图并缓存：ASCII 用上游点阵，中文用 GDI 雅黑。</summary>
     internal static class TextCache
     {
+        /// <summary>每个字形上下各留出的像素（未缩放）：20px 雅黑的字高约 23px，18px 的位图会切掉笔锋。</summary>
+        public const int PadY = 4;
+
         static readonly Dictionary<string, Bitmap> Cache = new Dictionary<string, Bitmap>();
         static Font _cjkFont;
 
         /// <summary>
-        /// 中文字体的高度取 18 像素（和 ASCII 点阵一样高）。上游用 CreateFontW(-18, 0, ...)，
-        /// 宽度参数给 0 表示保持字体原始比例，绝不拉伸。
+        /// 中文字体取 20 像素。上游用 CreateFontW(-18, 0, ...)（宽度 0 = 保持原始比例），
+        /// 这里同样**不做任何拉伸**，只在格里居中。
         /// </summary>
         static Font CjkFont
         {
@@ -157,6 +181,12 @@ namespace LarpZhLauncher
                 }
                 return _cjkFont;
             }
+        }
+
+        /// <summary>文字画布的高度：18 的行高 + 上下留白，字形不会被裁。</summary>
+        public static int CanvasHeight
+        {
+            get { return Ui.Px(Ui.GlyphH + PadY * 2); }
         }
 
         public static void Reset()
@@ -176,7 +206,7 @@ namespace LarpZhLauncher
             Bitmap cached;
             if (Cache.TryGetValue(key, out cached)) return cached;
 
-            var bmp = new Bitmap(Width(text), Ui.Px(Ui.GlyphH), PixelFormat.Format32bppPArgb);
+            var bmp = new Bitmap(Width(text), CanvasHeight, PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.Clear(Color.Transparent);
@@ -201,30 +231,31 @@ namespace LarpZhLauncher
             return bmp;
         }
 
-        /// <summary>ASCII：10x18 点阵，左偏 1 像素居中于 12 像素的格子。</summary>
+        /// <summary>ASCII：10x18 点阵，左偏 1 像素居中于 12 像素的格子，整体下移 PadY。</summary>
         static void DrawAscii(Graphics g, Brush brush, char c, int column)
         {
             bool[,] pixels = Font5x9.Expand(c);
             int left = Ui.Px(column * Ui.CellW + 1);
+            int top = Ui.Px(PadY);
             int size = Ui.S;
             for (int y = 0; y < pixels.GetLength(0); y++)
             {
                 for (int x = 0; x < pixels.GetLength(1); x++)
                 {
                     if (!pixels[y, x]) continue;
-                    g.FillRectangle(brush, left + x * size, y * size, size, size);
+                    g.FillRectangle(brush, left + x * size, top + y * size, size, size);
                 }
             }
         }
 
         /// <summary>
-        /// 中文：GDI 雅黑，原始比例，在整格里水平+垂直居中（上游 windows_gdi::rasterize 的做法：
-        /// lfWidth = 0 保持比例，再用 GetTextExtentPoint32W 算居中位置）。
-        /// 千万不要把字形拉伸到格子宽度——那样中文会被压扁，横向宽、纵向矮。
+        /// 中文：GDI 雅黑，原始比例，水平+垂直居中于整格。
+        /// 画布高度用 CanvasHeight（含上下留白），否则 20px 字会被 18px 的画布切掉上下笔锋。
+        /// 千万别把字形拉伸到格子宽度——那样中文会被压扁。
         /// </summary>
         static void DrawCjk(Graphics g, Color color, char c, int column, int cells)
         {
-            var cell = new Rectangle(Ui.Px(column * Ui.CellW), 0, Ui.Px(cells * Ui.CellW), Ui.Px(Ui.GlyphH));
+            var cell = new Rectangle(Ui.Px(column * Ui.CellW), 0, Ui.Px(cells * Ui.CellW), CanvasHeight);
             TextRenderer.DrawText(g, c.ToString(), CjkFont, cell, color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
@@ -664,9 +695,10 @@ namespace LarpZhLauncher
             string frame = Options.FrameRate(options, out frameOk);
             string budget = Options.StreamBudget(options, out budgetOk);
 
+            int ValueCells = Math.Max(8, Columns - 22);
             _rows.Add(Row.Title("LARP 启动器   GTA6 简体中文整合包"));
-            _rows.Add(Row.Info("游戏目录", _gameDir == null ? "（还没选）" : Glyphs.Fit(_gameDir, 42)));
-            _rows.Add(Row.Info("兼容层", _larpRoot == null ? "（没找到 bin\\larp.exe）" : Glyphs.Fit(_larpRoot, 42)));
+            AddPathRows("游戏目录", _gameDir == null ? "（还没选）" : _gameDir, ValueCells);
+            AddPathRows("兼容层", _larpRoot == null ? "（没找到 bin\\larp.exe）" : _larpRoot, ValueCells);
             _rows.Add(Row.Info("帧率上限", frame + " 帧/秒" + (frameOk ? "" : "（options.ini 不合法，按 60）")));
             _rows.Add(Row.Info("流式预算", budget + (budgetOk ? "" : "（不合法，按默认）")));
             _rows.Add(Row.Line());
@@ -687,6 +719,38 @@ namespace LarpZhLauncher
 
             _status = _process != null ? "游戏运行中" : (ready ? "准备就绪" : "先选游戏目录");
             _statusTone = _process != null ? Ui.Now : (ready ? Ui.Dim : Ui.Later);
+        }
+
+        /// <summary>
+        /// 一行信息：值放得下就一行，放不下就换行显示完整（第二行从值的列开始，缩进 18 格）。
+        /// 不截断成 ".."，路径不会被藏掉。
+        /// </summary>
+        void AddPathRows(string label, string value, int valueCells)
+        {
+            string head;
+            string rest;
+            Glyphs.Split(value, valueCells, out head, out rest);
+            _rows.Add(Row.Info(label, head));
+            if (rest.Length == 0) return;
+
+            const int indent = 18;
+            int cellsPerLine = Math.Max(8, Columns - 2 - indent - 2);
+            while (rest.Length > 0)
+            {
+                string part;
+                string tail;
+                Glyphs.Split(rest, cellsPerLine, out part, out tail);
+                bool last = tail.Length == 0;
+                if (!last && Glyphs.Cells(tail) > cellsPerLine)
+                {
+                    // 极少见（路径超过两行），第二行截断并标注
+                    part = Glyphs.Fit(rest, cellsPerLine);
+                    tail = "";
+                }
+                _rows.Add(Row.LogLine(new string(' ', indent) + part, Ui.Dim));
+                rest = tail;
+                if (tail.Length == 0) break;
+            }
         }
 
         void BuildLogPage()
@@ -811,9 +875,10 @@ namespace LarpZhLauncher
                         selected ? Ui.Heading : Ui.Text);
                     if (row.Value.Length > 0)
                     {
-                        int cells = Glyphs.Cells(row.Value);
-                        int column = Columns - 3 - cells;
-                        DrawText(g, row.Value, Ui.Px(Ui.Margin) + Ui.Px(column * Ui.CellW), rect,
+                        string value = Glyphs.Fit(row.Value, Columns - 6);
+                        int cells = Glyphs.Cells(value);
+                        int column = Math.Max(2, Columns - 3 - cells);
+                        DrawText(g, value, Ui.Px(Ui.Margin) + Ui.Px(column * Ui.CellW), rect,
                             selected ? Ui.Text : Ui.Dim);
                     }
                     break;
@@ -834,9 +899,10 @@ namespace LarpZhLauncher
                     DrawText(g, row.Label, Ui.Px(Ui.Margin) + Ui.Px(2 * Ui.CellW), rect, Ui.Dim);
                     if (_status.Length > 0)
                     {
-                        int cells = Glyphs.Cells(_status);
-                        int column = Columns - 3 - cells;
-                        DrawText(g, _status, Ui.Px(Ui.Margin) + Ui.Px(column * Ui.CellW), rect, _statusTone);
+                        string status = Glyphs.Fit(_status, Columns - 6);
+                        int cells = Glyphs.Cells(status);
+                        int column = Math.Max(2, Columns - 3 - cells);
+                        DrawText(g, status, Ui.Px(Ui.Margin) + Ui.Px(column * Ui.CellW), rect, _statusTone);
                     }
                     break;
 
