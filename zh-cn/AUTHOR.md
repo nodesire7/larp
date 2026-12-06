@@ -1,0 +1,54 @@
+# 汉化作者与来源
+
+<p align="center">
+  <img src="assets/gbtgame-qr.png" alt="GBTGame 网盘 pan.gbtgame.me 二维码" width="280"><br>
+  <sub>扫码进入 GBTGame 网盘</sub>
+</p>
+
+## 汉化信息
+
+| 项目 | 内容 |
+|---|---|
+| **汉化 / 整合** | **A-FEI-** |
+| **资源网盘** | **[GBTGame 网盘 — pan.gbtgame.me](https://pan.gbtgame.me)** |
+| **GitHub** | [nodesire7/larp](https://github.com/nodesire7/larp)（分支 `zh-cn`） |
+| **上游项目** | [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) |
+| **基线版本** | 上游 `v1.1.9`（`main` @ `7643ba7`） |
+| **许可** | GPL-3.0-or-later |
+
+## 我做了什么
+
+**只做加法，不动上游。** 具体是：
+
+1. **5 个中文启动器**（`launchers/`）——选游戏目录、Series X / Series S 启动、Defender 白名单、NVIDIA 着色器堆修复。启动逻辑仍然调用上游自己的 `bin\launch.ps1`，所以上游改了启动流程也不会失效；中文启动器只负责引导、预检和退出码解释（把 `0x887A0005`、`0xC0000005` 这类码翻译成人话）。
+2. **7 篇中文文档**（`docs/`）——对应上游 `docs/` 下的 7 个文件逐篇翻译。所有命令、路径、`LARP_*` 变量、注册表值、十六进制偏移、issue 编号**一律保持原样**，只翻译说明文字，方便你对着上游原文核对。
+3. **网盘二维码**（`assets/`）——指向 [pan.gbtgame.me](https://pan.gbtgame.me)，PNG + SVG 两种，可直接印刷或贴到说明页。
+4. **维护工具**（`tools/`）——一键合并上游、检查界面文案翻译是否落后、把官方包和汉化打成一个 ZIP、统一文件编码。
+
+**我没有做的事**（也不打算做）：
+
+- ❌ 没有翻译游戏内的 F10 菜单和 F9 面板——**上游已经内置完整简体中文**（420/420 条），自己再翻一遍只会和上游打架。
+- ❌ 没有修改任何上游文件（`README.md`、`docs/`、`locales/`、`crates/`、`apps/` 全部原样），所以你随时可以合并上游更新。
+- ❌ 没有内置任何游戏文件、破解补丁或绕过验证的东西。
+
+## 转载与分发
+
+- 欢迎转载到任何论坛、群、网盘，**但请保留本文件和 `README.md` 里的作者信息与网盘地址**。
+- **禁止用于售卖**（包括"付费入群""会员专享"等变相收费）。
+- 本汉化和上游一样以 **GPL-3.0-or-later** 发布：你可以修改、再分发，但必须同样开源并保留原作者的版权声明。
+- 汉化只是文本和脚本，**不改变游戏行为**，出问题请先按 [故障排查](docs/troubleshooting-and-crashes.md) 自查，再带上 `larp.exe zip-logs` 生成的日志反馈。
+
+## 上游致谢
+
+这个兼容层不是我写的，功劳属于上游：
+
+- **[VIctory](https://github.com/Marvisak/VIctory)** — Marvisak 及贡献者
+- **[Darner](https://github.com/tyr0nsur/Darner)** — DualSense HID、按键提示、`nv-profile`、HDR10、AMD `amdxc64` 修复
+- **[XCL](https://github.com/ivall/xcl)** — 行为参考
+- **`gamingwithhomie/larp`** — 所有提交者、测试者、审阅者，以及 AMD / Linux / 手柄 / 本地化各条线的贡献者（完整名单见上游 `README.md`）
+
+如果这个汉化帮到了你，请先去给上游点个 Star：<https://github.com/gamingwithhomie/larp>
+
+## 免责声明
+
+本仓库与游戏开发商、发行商**没有任何关系**，未获其授权或背书。兼容层本身不含游戏代码或素材；游戏必须自备。请支持正版。

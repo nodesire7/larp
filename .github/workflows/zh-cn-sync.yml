@@ -1,0 +1,72 @@
+# 每周把上游 gamingwithhomie/larp 的 main 合进本 fork 的 zh-cn 分支。
+#
+# 汉化全部是本仓库新增的文件（zh-cn/ 目录），没有改动上游任何文件，
+# 所以正常情况下是零冲突自动合并。一旦出现冲突，工作流会 abort 并报红，
+# 不会把半合并的状态推送上去。
+#
+# 首次使用：在 fork 的 Actions 页面点一次 "I understand my workflows, go ahead and enable them"。
+# 也可以在 Actions 页面手动 Run workflow。
+
+name: zh-cn Sync Upstream
+
+on:
+  schedule:
+    # 每周一 20:00 UTC（北京时间 周二 04:00）
+    - cron: '0 20 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zh-cn-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge upstream/main into zh-cn
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout zh-cn
+        uses: actions/checkout@v4
+        with:
+          ref: zh-cn
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "zh-cn sync bot"
+          git config user.email "actions@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/gamingwithhomie/larp.git
+          git fetch upstream --tags --prune
+
+      - name: Merge upstream/main
+        id: merge
+        run: |
+          BEHIND=$(git rev-list --count HEAD..upstream/main)
+          AHEAD=$(git rev-list --count upstream/main..HEAD)
+          echo "behind=$BEHIND ahead=$AHEAD"
+          if [ "$BEHIND" = "0" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Already up to date with upstream/main."
+            exit 0
+          fi
+          if ! git merge --no-edit upstream/main; then
+            echo "::error::Merge conflict. The localization only adds files under zh-cn/, so this means upstream also touched the same path. Resolve locally with zh-cn/tools/sync-upstream.ps1."
+            git merge --abort
+            exit 1
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check Chinese UI translation coverage
+        if: steps.merge.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          pwsh -NoProfile -File zh-cn/tools/check-locales.ps1
+
+      - name: Push
+        if: steps.merge.outputs.changed == 'true'
+        run: git push origin HEAD:zh-cn

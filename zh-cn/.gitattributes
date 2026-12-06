@@ -1,0 +1,15 @@
+# 汉化目录的换行约定。加属性是为了让任何克隆方式（Windows / Linux / CI）拿到的文件都一样，
+# 不受 core.autocrlf 影响。编码约定见 MAINTAINING.md 第四节。
+#
+#   .ps1  -> CRLF（Windows PowerShell 5.1 + BOM 才不乱码，BOM 由文件内容决定）
+#   .cmd  -> CRLF（cmd.exe 的经典行为）
+#   文本  -> LF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.md  text eol=lf
+*.ini text eol=lf
+*.py  text eol=lf
+*.json text eol=lf
+*.png binary
+*.svg text eol=lf
