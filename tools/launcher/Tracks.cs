@@ -1,0 +1,255 @@
+﻿// 显卡识别 + 运行线路定义。
+//
+// 三个上游（都是 GPL-3.0，见 zh-cn/AUTHOR.md 的署名）：
+//   official  gamingwithhomie/larp      官方 NVIDIA 线（本汉化的基线）
+//   amd       iceboerg00/larp-amd       CNF 的 AMD 构建
+//   delusion  DelusionalWizard/DelusionFix  社区修复 + 8GB 低显存优化 + LarpGpuFixer
+//   trainer   worldsmithh/WorldSmithTrainerVI  修改器（worldsmith.dll -> mods\）
+//
+// 每个线路装在自己目录里（Larp / Larp-AMD / Larp-Delusion），启动器按显卡品牌推荐。
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace LarpZhLauncher
+{
+    internal enum GpuVendor { Unknown, Nvidia, Amd, Intel }
+
+    /// <summary>本机显卡信息（只用注册表/ WMI 的只读查询）。</summary>
+    internal sealed class GpuInfo
+    {
+        public string Name = "";
+        public int MemoryMb;
+        public GpuVendor Vendor = GpuVendor.Unknown;
+
+        public bool Known { get { return Name.Length > 0; } }
+
+        public string VendorName
+        {
+            get
+            {
+                switch (Vendor)
+                {
+                    case GpuVendor.Nvidia: return "NVIDIA";
+                    case GpuVendor.Amd: return "AMD";
+                    case GpuVendor.Intel: return "Intel";
+                    default: return "未知";
+                }
+            }
+        }
+
+        public string Display
+        {
+            get
+            {
+                if (!Known) return "（识别不到显卡）";
+                return Name + (MemoryMb > 0 ? "  " + MemoryMb + " MB" : "");
+            }
+        }
+
+        static bool IsVirtual(string name)
+        {
+            string lower = name.ToLowerInvariant();
+            string[] bad = { "virtual", "remote", "idd", "parsec", "oray", "todesk", "gameviewer",
+                             "microsoft basic", "mirror", "display link", "sunlogin", "anydesk" };
+            foreach (string word in bad) if (lower.Contains(word)) return true;
+            return false;
+        }
+
+        static GpuVendor VendorOf(string name)
+        {
+            string lower = name.ToLowerInvariant();
+            if (lower.Contains("nvidia") || lower.Contains("geforce") || lower.Contains("quadro")
+                || lower.Contains("rtx") || lower.Contains("gtx") || lower.Contains("tesla")) return GpuVendor.Nvidia;
+            if (lower.Contains("amd") || lower.Contains("radeon") || lower.Contains("ati ")) return GpuVendor.Amd;
+            if (lower.Contains("intel") || lower.Contains("arc ") || lower.Contains("iris") || lower.Contains("uhd graphics")) return GpuVendor.Intel;
+            return GpuVendor.Unknown;
+        }
+
+        /// <summary>先查显示适配器类的注册表项（能拿到显存），再退回 WMI。</summary>
+        public static GpuInfo Detect()
+        {
+            var found = new List<GpuInfo>();
+
+            try
+            {
+                const string classKey = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+                using (RegistryKey root = Registry.LocalMachine.OpenSubKey(classKey))
+                {
+                    if (root != null)
+                    {
+                        foreach (string sub in root.GetSubKeyNames())
+                        {
+                            using (RegistryKey key = root.OpenSubKey(sub))
+                            {
+                                if (key == null) continue;
+                                string desc = key.GetValue("DriverDesc") as string;
+                                if (string.IsNullOrEmpty(desc) || IsVirtual(desc)) continue;
+
+                                GpuVendor vendor = VendorOf(desc);
+                                if (vendor == GpuVendor.Unknown) continue;
+
+                                int mb = 0;
+                                object qword = key.GetValue("HardwareInformation.qwMemorySize");
+                                if (qword is long) mb = (int)((long)qword / 1048576);
+                                if (mb == 0)
+                                {
+                                    object dword = key.GetValue("HardwareInformation.MemorySize");
+                                    if (dword is int) mb = (int)((long)(int)dword / 1048576);
+                                }
+
+                                found.Add(new GpuInfo { Name = desc, MemoryMb = mb, Vendor = vendor });
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (found.Count == 0) found = DetectWmi();
+            if (found.Count == 0) return new GpuInfo();
+
+            // 显存最大的那块就是主显卡（独显优先于核显）
+            GpuInfo best = found[0];
+            foreach (GpuInfo gpu in found) if (gpu.MemoryMb > best.MemoryMb) best = gpu;
+            return best;
+        }
+
+        static List<GpuInfo> DetectWmi()
+        {
+            var list = new List<GpuInfo>();
+            try
+            {
+                using (var searcher = new System.Management.ManagementObjectSearcher(
+                    "SELECT Name, AdapterRAM FROM Win32_VideoController"))
+                {
+                    foreach (System.Management.ManagementObject item in searcher.Get())
+                    {
+                        string name = item["Name"] as string;
+                        if (string.IsNullOrEmpty(name) || IsVirtual(name)) continue;
+                        GpuVendor vendor = VendorOf(name);
+                        if (vendor == GpuVendor.Unknown) continue;
+
+                        int mb = 0;
+                        object ram = item["AdapterRAM"];
+                        if (ram != null) { try { mb = (int)(Convert.ToInt64(ram) / 1048576); } catch { } }
+                        list.Add(new GpuInfo { Name = name, MemoryMb = mb, Vendor = vendor });
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+    }
+
+    /// <summary>一条运行线路。</summary>
+    internal sealed class TrackInfo
+    {
+        public string Id;          // official / amd / delusion
+        public string Name;        // 官方（NVIDIA）
+        public string Repo;        // owner/name
+        public string Folder;      // 安装目录名
+        public string Blurb;       // 一行为说明
+        public GpuVendor Targets;  // 推荐给哪种显卡
+        public bool NeedsLarpFiles; // 是否要在已有 larp 目录上覆盖
+
+        public string PageUrl { get { return "https://github.com/" + Repo + "/releases/latest"; } }
+    }
+
+    internal static class Tracks
+    {
+        public static readonly TrackInfo[] All =
+        {
+            new TrackInfo
+            {
+                Id = "official", Name = "官方 NVIDIA 线", Repo = "gamingwithhomie/larp", Folder = "Larp",
+                Blurb = "上游主线，本汉化的基线；NVIDIA 首选。", Targets = GpuVendor.Nvidia
+            },
+            new TrackInfo
+            {
+                Id = "amd", Name = "AMD 线（CNF 构建）", Repo = "iceboerg00/larp-amd", Folder = "Larp-AMD",
+                Blurb = "CNF 的 AMD 构建，Radeon 优先。", Targets = GpuVendor.Amd
+            },
+            new TrackInfo
+            {
+                Id = "delusion", Name = "DelusionFix（修复/低显存）", Repo = "DelusionalWizard/DelusionFix", Folder = "Larp-Delusion",
+                Blurb = "社区修复 + 8GB 低显存优化 + GPU 修复工具；NVIDIA 可用。", Targets = GpuVendor.Nvidia
+            },
+        };
+
+        public static TrackInfo ById(string id)
+        {
+            foreach (TrackInfo track in All) if (track.Id == id) return track;
+            return All[0];
+        }
+
+        /// <summary>按显卡品牌给默认线路：AMD → AMD 线，其它 → 官方线。</summary>
+        public static TrackInfo Recommended(GpuInfo gpu)
+        {
+            if (gpu != null && gpu.Vendor == GpuVendor.Amd) return ById("amd");
+            return ById("official");
+        }
+
+        public static string RootFor(string gameDir, TrackInfo track)
+        {
+            if (string.IsNullOrEmpty(gameDir) || track == null) return null;
+            return Path.Combine(gameDir, track.Folder);
+        }
+
+        // ------------------------------------------------------------------ 选包
+        // 全部基于 release 的真实文件列表，按名字里的关键词挑，不按模板拼。
+
+        public static string PickOfficial(List<string> names, bool updateOnly)
+        {
+            string wanted = updateOnly ? "update" : "full";
+            var pool = names.Where(n => n.ToLowerInvariant().EndsWith(".zip")).ToList();
+            var windows = pool.Where(n => n.ToLowerInvariant().Contains("windows")
+                                          && !n.ToLowerInvariant().Contains("amd")).ToList();
+
+            string hit = windows.FirstOrDefault(n => n.ToLowerInvariant().Contains(wanted));
+            if (hit != null) return hit;
+            return windows.FirstOrDefault();
+        }
+
+        public static string PickAmd(List<string> names)
+        {
+            var pool = names.Where(n => n.ToLowerInvariant().EndsWith(".zip")).ToList();
+            string hit = pool.FirstOrDefault(n => n.ToLowerInvariant().Contains("amd-fix"));
+            if (hit != null) return hit;
+            hit = pool.FirstOrDefault(n => n.ToLowerInvariant().Contains("amd"));
+            if (hit != null) return hit;
+            return pool.FirstOrDefault();
+        }
+
+        public static string PickDelusion(List<string> names, int vramMb)
+        {
+            var pool = names.Where(n => n.ToLowerInvariant().EndsWith(".zip")).ToList();
+            bool lowVram = vramMb > 0 && vramMb < 10240;
+            if (lowVram)
+            {
+                string eight = pool.FirstOrDefault(n => n.ToLowerInvariant().Contains("8gb"));
+                if (eight != null) return eight;
+            }
+            string normal = pool.FirstOrDefault(n => !n.ToLowerInvariant().Contains("8gb"));
+            if (normal != null) return normal;
+            return pool.FirstOrDefault();
+        }
+
+        /// <summary>给界面看的一句话：这个 release 该下哪个文件。</summary>
+        public static string PickFor(TrackInfo track, List<string> names, int vramMb, bool updateOnly)
+        {
+            if (track == null) return null;
+            switch (track.Id)
+            {
+                case "amd": return PickAmd(names);
+                case "delusion": return PickDelusion(names, vramMb);
+                default: return PickOfficial(names, updateOnly);
+            }
+        }
+    }
+}

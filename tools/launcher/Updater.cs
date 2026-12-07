@@ -33,6 +33,7 @@ namespace LarpZhLauncher
     /// <summary>上游的一个发行版。</summary>
     internal sealed class UpstreamRelease
     {
+        public string Repo;         // owner/name（解析时填）
         public string Tag;          // v1.1.11
         public string Version;      // 1.1.11
         public string Title;        // v1.1.11 - Windows (NVIDIA) + Linux/Proton [Stable]
@@ -62,7 +63,8 @@ namespace LarpZhLauncher
             get
             {
                 if (string.IsNullOrEmpty(AssetName)) return "";
-                return "https://github.com/" + Updater.Repo + "/releases/download/" + Tag + "/" + AssetName;
+                string repo = string.IsNullOrEmpty(Repo) ? Updater.Repo : Repo;
+                return "https://github.com/" + repo + "/releases/download/" + Tag + "/" + AssetName;
             }
         }
 
@@ -151,16 +153,36 @@ namespace LarpZhLauncher
         /// <summary>读 atom，解析成发行版列表（新的在前）。</summary>
         public static List<UpstreamRelease> FetchReleases(Endpoint endpoint, int timeoutMs)
         {
+            return FetchReleases(Repo, endpoint, timeoutMs);
+        }
+
+        /// <summary>任意仓库的发行版列表（新的在前）。</summary>
+        public static List<UpstreamRelease> FetchReleases(string repo, Endpoint endpoint, int timeoutMs)
+        {
+            string url = endpoint.Prefix + "https://github.com/" + repo + "/releases.atom";
             string xml;
-            try { xml = GetText(endpoint.Prefix + AtomUrl, timeoutMs); }
+            try { xml = GetText(url, timeoutMs); }
             catch (Exception ex)
             {
                 throw new InvalidOperationException("拉取发行版列表失败（" + endpoint.Name + "）：" + Short(ex));
             }
-            return ParseAtom(xml);
+            return ParseAtom(xml, repo);
+        }
+
+        /// <summary>atom 是“最新在前”的顺序，第一条非预发布就是最新版——完全不看 tag 格式。</summary>
+        public static UpstreamRelease NewestByFeed(List<UpstreamRelease> list)
+        {
+            foreach (UpstreamRelease release in list)
+                if (release.Stable) return release;
+            return null;
         }
 
         public static List<UpstreamRelease> ParseAtom(string xml)
+        {
+            return ParseAtom(xml, Repo);
+        }
+
+        public static List<UpstreamRelease> ParseAtom(string xml, string repo)
         {
             var list = new List<UpstreamRelease>();
             if (string.IsNullOrEmpty(xml)) return list;
@@ -180,11 +202,14 @@ namespace LarpZhLauncher
                     if (at >= 0) tag = href.Substring(at + "/releases/tag/".Length).TrimEnd('/');
                 }
                 if (tag.Length == 0) continue;
-                // 只要语义化版本（v1.1.11 / v1.1.11-amd / v1.1.11-linux），
-                // 日期型或实验标签（v2026.12.05-ps-dualsense、v1c2a608-stock-original）跳过
-                if (!Regex.IsMatch(tag, @"^v?\d+(?:\.\d+){1,2}(?:-(?:amd|linux))?$", RegexOptions.IgnoreCase)) continue;
+                // 官方仓库里的日期型/实验标签跳过；其它仓库（larp-amd 用日期标签）全部保留，
+                // 由 feed 顺序决定谁最新。
+                bool semver = Regex.IsMatch(tag, @"^v?\d+(?:\.\d+){1,2}(?:[.\-][\w.]+)?$", RegexOptions.IgnoreCase);
+                bool official = string.Equals(repo, Repo, StringComparison.OrdinalIgnoreCase);
+                if (official && !semver) continue;
 
                 var release = new UpstreamRelease();
+                release.Repo = repo;
                 release.Tag = tag;
                 release.Title = title.Success ? Unescape(title.Groups[1].Value) : tag;
                 release.Linux = tag.EndsWith("-linux", StringComparison.OrdinalIgnoreCase);
@@ -232,8 +257,13 @@ namespace LarpZhLauncher
         /// </summary>
         public static List<string> FetchAssetNames(Endpoint endpoint, string tag, int timeoutMs)
         {
+            return FetchAssetNames(endpoint, Repo, tag, timeoutMs);
+        }
+
+        public static List<string> FetchAssetNames(Endpoint endpoint, string repo, string tag, int timeoutMs)
+        {
             var names = new List<string>();
-            string path = "https://github.com/" + Repo + "/releases/expanded_assets/" + tag;
+            string path = "https://github.com/" + repo + "/releases/expanded_assets/" + tag;
 
             // 代理通常只转发 /releases/download/ 这类二进制路径，对 expanded_assets 这种 HTML 会 404，
             // 所以先试官方，再试代理。
@@ -375,29 +405,60 @@ namespace LarpZhLauncher
             channel = "";
             if (string.IsNullOrEmpty(larpRoot)) return "";
             string file = Path.Combine(larpRoot, "BUILD.txt");
-            try
-            {
-                if (!File.Exists(file)) return "";
-                string text = File.ReadAllText(file, Encoding.UTF8);
+            if (!File.Exists(file)) return "";
 
-                // BUILD.txt 已经出现过三种排版，别依赖方括号，只认行首的 LARP vX.Y.Z：
-                //   v1.1.9  : larp v1.1.9 [Windows NVIDIA / Stable] - main 1c44a1e - ...
-                //   v1.1.11 : LARP v1.1.11 - Windows (NVIDIA) [Stable]
-                //   v1.2.0  : LARP v1.2.0 (UPDATE - Windows NVIDIA (main))
-                Match match = Regex.Match(text, @"(?im)^\s*LARP\s+(v[\d.]+)", RegexOptions.IgnoreCase);
-                if (!match.Success) match = Regex.Match(text, @"(?im)\blarp\s+(v[\d.]+)", RegexOptions.IgnoreCase);
-                if (!match.Success) return "";
-
-                bool amd = text.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool linux = text.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool test = text.IndexOf("Pre-release", StringComparison.OrdinalIgnoreCase) >= 0
-                    || text.IndexOf("[Test", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                channel = (linux ? "Linux / Proton" : (amd ? "AMD Radeon" : "Windows NVIDIA"))
-                    + " / " + (test ? "Test" : "Stable");
-                return match.Groups[1].Value;
-            }
+            string text;
+            try { text = File.ReadAllText(file, Encoding.UTF8); }
             catch { return ""; }
+
+            bool amdWord = text.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool linuxWord = text.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool testWord = text.IndexOf("Pre-release", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("[Test", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            // 优先级：自家的 LARP 抬头 > tag vX > larp vX > 任意 vX.Y.Z
+            //   官方 v1.1.9  : larp v1.1.9 [Windows NVIDIA / Stable] - main ...
+            //   官方 v1.1.11 : LARP v1.1.11 - Windows (NVIDIA) [Stable]
+            //   官方 v1.2.0  : LARP v1.2.0 (UPDATE - Windows NVIDIA (main))
+            //   AMD          : larp.exe built ... tag v2026.12.06-amd-4.5.1 ... + larp v1.1.12-amd ...
+            //   DelusionFix  : DelusionFix v1.5.2
+            string version = null;
+
+            Match match = Regex.Match(text, @"(?im)^\s*(?:LARP|DelusionFix)\s+(v[\d.]+)");
+            if (match.Success) version = match.Groups[1].Value;
+
+            if (version == null)
+            {
+                match = Regex.Match(text, @"\btag\s+(v[\d.]+)", RegexOptions.IgnoreCase);
+                if (match.Success) version = match.Groups[1].Value;
+            }
+
+            if (version == null)
+            {
+                match = Regex.Match(text, @"(?im)\blarp\s+(v[\d.]+)", RegexOptions.IgnoreCase);
+                if (match.Success) version = match.Groups[1].Value;
+            }
+
+            if (version == null)
+            {
+                match = Regex.Match(text, @"\bv\d+(?:\.\d+)+");
+                if (!match.Success) return "";
+                version = match.Value;
+            }
+
+            // 渠道：官方写得很清楚；第三方按关键词判断
+            Match channelMatch = Regex.Match(text, @"\[([^\]]*(?:Stable|Test)[^\]]*)\]", RegexOptions.IgnoreCase);
+            if (channelMatch.Success)
+            {
+                channel = channelMatch.Groups[1].Value.Trim();
+            }
+            else
+            {
+                channel = (linuxWord ? "Linux / Proton" : (amdWord ? "AMD Radeon" : "Windows NVIDIA"))
+                    + " / " + (testWord ? "Test" : "Stable");
+            }
+
+            return version;
         }
 
         /// <summary>下载到文件，回调 (已下载字节, 总字节)。</summary>
@@ -494,6 +555,26 @@ namespace LarpZhLauncher
                 if (expected.Length > 0) notes.Append("\nlarp.exe 校验通过：").Append(actual.Substring(0, 16)).Append("…");
             }
             return notes.ToString();
+        }
+
+        /// <summary>把 zip 原样解压到目录（第三方线路用，没有 BUILD.txt 校验）。</summary>
+        public static int ExtractAll(string zipPath, string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+            int count = 0;
+            using (ZipArchive archive = ZipFile.OpenRead(zipPath))
+            {
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    if (entry.FullName.EndsWith("/", StringComparison.Ordinal)) continue;
+                    string relative = entry.FullName.Replace('/', '\\');
+                    string destination = Path.Combine(targetDir, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                    entry.ExtractToFile(destination, true);
+                    count++;
+                }
+            }
+            return count;
         }
 
         public static string Hash(string file)

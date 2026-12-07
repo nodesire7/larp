@@ -81,13 +81,27 @@ F10 → 语言 → 简体中文                    # 游戏内，立即生效
 |---|---|
 | ![选择目录](assets/launcher-folder.png) | ![着色器堆](assets/launcher-heap.png) |
 
-| 运行日志（已整理） | 一键导出 | 版本与更新 | 重编译前确认 |
+| 运行日志（已整理） | 一键导出 | 版本与更新 | 显卡与线路 |
 |---|---|---|---|
-| ![日志](assets/launcher-log.png) | ![导出](assets/launcher-export.png) | ![更新](assets/launcher-update.png) | ![确认](assets/launcher-update-confirm.png) |
+| ![日志](assets/launcher-log.png) | ![导出](assets/launcher-export.png) | ![更新](assets/launcher-update.png) | ![线路](assets/launcher-tracks.png) |
+
+| 重编译前确认 |
+|---|
+| ![确认](assets/launcher-update-confirm.png) |
 
 操作方式和游戏内菜单一致：`↑↓` 选，`Enter` 执行，`Esc` 返回/关闭；选中哪一项，列表下方就显示那一项的说明，最底下一行常驻键位提示。
 
 **日志页**会把 larp.exe 的输出整理成人能看的格式：剥掉 ANSI 颜色转义（原始日志里每行带好几个 ESC[..m，直接显示就是一堆 [2m），把 tracing 行压成 16:14:13 INFO 消息，按词折行并让续行对齐正文，按级别上色（INFO/WARN/ERROR）。F2 或菜单里的「导出运行日志」会写一份带抬头的 txt 到 Larp\logs\launcher-<时间>.log，可一键打开所在文件夹。
+
+**显卡与线路页**会读出本机显卡（NVIDIA / AMD / Intel + 型号 + 显存），据此推荐线路，并让三条线各自装在独立目录、随时切换：
+
+| 线路 | 上游（均为 GPL-3.0） | 目录 | 适合 |
+|---|---|---|---|
+| 官方 NVIDIA 线 | [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) | `Larp\` | NVIDIA，本汉化基线 |
+| AMD 线（CNF 构建） | [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | `Larp-AMD\` | Radeon |
+| DelusionFix（修复/低显存） | [DelusionalWizard/DelusionFix](https://github.com/DelusionalWizard/DelusionFix) | `Larp-Delusion\` | 修 bug、8GB 显存优化、带 GPU 修复工具 |
+
+切换线路只改启动器用哪个目录，**装包、启动、看日志、改设置都会跟着走**。没装的线路点一下就自动下载安装（同样从真实文件列表选包）。另外可以一键把 [WorldSmith 修改器](https://github.com/worldsmithh/WorldSmithTrainerVI)（`worldsmith.dll`）装进当前线路的 `mods\`，进游戏按 **F8** 打开。
 
 **版本与更新页**会读 `Larp\BUILD.txt` 显示当前运行时版本，并从 GitHub 的 `releases.atom` 查上游最新版；查询前会**并发测速**（GitHub 官方 + ghproxy.net / gh-proxy.com / ghfast.top / github.moeyy.xyz / hub.gitmirror.com），用最快的那条。检测到新版可以直接点「下载并更新到最新版」。要下载哪个文件**不是按名字拼的**：先读该 release 的真实文件列表，筛出 `-UPDATE.zip` 再按渠道（Windows / AMD / Linux）挑，挑不出来就弹「选择更新包」让你手动点。上游改过命名（v1.2.0 把 `-windows-nvidia-` 改成了 `-windows-`），按模板拼名字必然 404。更新只覆盖包里带的文件（`bin\`、启动脚本、`BUILD.txt`），**不碰 `cache\`、`data\`、`zh-cn\`**，并先用包内 BUILD.txt 记录的 SHA-256 校验新的 `larp.exe`；这次更新若会让着色器缓存失效（`Cache: FULL`）会先弹确认。想加自己的代理，在 `%APPDATA%\larp-launcher\config.ini` 里写 `github_proxy=https://你的代理/`。
 

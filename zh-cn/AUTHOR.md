@@ -52,3 +52,16 @@
 ## 免责声明
 
 本仓库与游戏开发商、发行商**没有任何关系**，未获其授权或背书。兼容层本身不含游戏代码或素材；游戏必须自备。请支持正版。
+
+## 启动器整合的三条上游线路
+
+启动器不是把源码合并到一起，而是**按显卡把三条独立的 GPL-3.0 构建分别装到各自目录**并负责启动、更新、装修改器：
+
+| 线路 | 项目 | 许可 | 说明 |
+|---|---|---|---|
+| 官方 NVIDIA | [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) | GPL-3.0-or-later | 本汉化的基线 |
+| AMD（CNF） | [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | GPL-3.0 | CNF 的 AMD 构建 |
+| DelusionFix | [DelusionalWizard/DelusionFix](https://github.com/DelusionalWizard/DelusionFix) | GPL-3.0 | 社区修复 / 8GB 优化 / LarpGpuFixer |
+| WorldSmith | [worldsmithh/WorldSmithTrainerVI](https://github.com/worldsmithh/WorldSmithTrainerVI) | GPL-3.0 | 游戏内修改器（F8） |
+
+这些项目的二进制由启动器在运行时从各自 Releases 下载，本仓库不转存它们的文件；分发时请同样保留各自的 LICENSE 与署名。

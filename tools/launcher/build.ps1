@@ -21,11 +21,12 @@ $repo = Split-Path -Parent (Split-Path -Parent $here)
 $source = Join-Path $here 'Launcher.cs'
 $fontSource = Join-Path $here 'Font5x9.cs'
 $updaterSource = Join-Path $here 'Updater.cs'
+$tracksSource = Join-Path $here 'Tracks.cs'
 $icon = Join-Path $here 'app.ico'
 $qr = Join-Path $repo 'zh-cn\assets\gbtgame-qr.png'
 $out = Join-Path $here 'bin\GTA6中文启动器.exe'
 
-foreach ($path in @($source, $fontSource, $updaterSource, $icon, $qr)) {
+foreach ($path in @($source, $fontSource, $updaterSource, $tracksSource, $icon, $qr)) {
     if (-not (Test-Path -LiteralPath $path)) {
         Write-Host ('缺少文件：' + $path) -ForegroundColor Red
         exit 1
@@ -71,6 +72,13 @@ if ($updaterBom) { $updaterText = $updaterText.TrimStart([char]0xFEFF) }
 $updaterText = ($updaterText -replace "`r`n", "`n") -replace "`n", "`r`n"
 [IO.File]::WriteAllText($updaterSource, $updaterText, (New-Object System.Text.UTF8Encoding($true)))
 
+$tracksBytes = [IO.File]::ReadAllBytes($tracksSource)
+$tracksText = (New-Object System.Text.UTF8Encoding($false)).GetString($tracksBytes)
+$tracksBom = ($tracksBytes.Length -ge 3 -and $tracksBytes[0] -eq 0xEF)
+if ($tracksBom) { $tracksText = $tracksText.TrimStart([char]0xFEFF) }
+$tracksText = ($tracksText -replace "`r`n", "`n") -replace "`n", "`r`n"
+[IO.File]::WriteAllText($tracksSource, $tracksText, (New-Object System.Text.UTF8Encoding($true)))
+
 Write-Host ('编译器：' + $csc) -ForegroundColor Gray
 Write-Host ('源码  ：' + $source) -ForegroundColor Gray
 
@@ -88,9 +96,11 @@ $cscArgs = @(
     '/r:System.Windows.Forms.dll',
     '/r:System.IO.Compression.dll',
     '/r:System.IO.Compression.FileSystem.dll',
+    '/r:System.Management.dll',
     $source,
     $fontSource,
-    $updaterSource
+    $updaterSource,
+    $tracksSource
 )
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) {
