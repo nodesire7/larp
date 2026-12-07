@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.0.1.0")]
+[assembly: AssemblyFileVersion("2.0.1.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.0";
+        public const string Version = "2.0.1";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -955,6 +955,7 @@ namespace LarpZhLauncher
         UpstreamRelease _latest; // 上游最新发行版
         GpuInfo _gpu;            // 本机显卡
         string _trackId;         // 当前线路 official / amd / delusion
+        bool _seriesS;           // 主页的“主机模拟”开关：false=X，true=S
         Endpoint _bestEndpoint;  // 测速胜出的下载源
         string _updateNote = "未检查";
         bool _updateBusy;
@@ -1096,8 +1097,23 @@ namespace LarpZhLauncher
             _rows.Add(Row.Line());
 
             bool ready = _larpRoot != null && _gameDir != null && Paths.HasGame(_gameDir);
-            _rows.Add(Row.Item("启动游戏（Xbox Series X）", "16 GB 及以上显存", "launch-x"));
-            _rows.Add(Row.Item("启动游戏（Xbox Series S）", "8–12 GB 显存", "launch-s"));
+
+            // 每条已安装的线路一行，直接启动它——不用先去别的页面“切换”
+            bool anyTrack = false;
+            foreach (TrackInfo track in Tracks.All)
+            {
+                if (!TrackInstalled(track)) continue;
+                anyTrack = true;
+
+                string version = TrackVersion(track);
+                string value = (version.Length > 0 ? "v" + version.TrimStart('v', 'V') : "已安装")
+                    + "  ·  " + (_seriesS ? "Series S" : "Series X");
+                _rows.Add(Row.Item("启动 · " + track.Name, value, "launch:" + track.Id));
+            }
+            if (!anyTrack)
+                _rows.Add(Row.Item("启动游戏", "还没装线路，去「显卡与线路」", "tracks"));
+
+            _rows.Add(Row.Item("主机模拟", _seriesS ? "Xbox Series S（Enter 切到 X）" : "Xbox Series X（Enter 切到 S）", "series"));
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("选择游戏目录", AppInfo.GameExe, "choose"));
             _rows.Add(Row.Item("重新定位兼容层", "bin\\larp.exe", "relocate"));
@@ -1125,10 +1141,8 @@ namespace LarpZhLauncher
         {
             switch (action)
             {
-                case "launch-x":
-                    return "以 Xbox Series X 启动：游戏按 6236 MB 流式预算规划，16 GB 及以上显存最稳。";
-                case "launch-s":
-                    return "以 Xbox Series S 启动：预算按 3977 MB 规划，8-12 GB 显存更稳，画质略降。";
+                case "series":
+                    return "每台主机两种档位：Series X 按 6236 MB 流式预算，16 GB 显存最稳；Series S 按 3977 MB，8-12 GB 更稳。Enter 切换。";
                 case "choose":
                     return "指定游戏本体所在文件夹（含 game_scarlett_master.exe），结果写入 Larp 下的 game-dir.txt。";
                 case "relocate":
@@ -1144,7 +1158,15 @@ namespace LarpZhLauncher
                 case "about":
                     return "汉化作者、资源网盘与二维码、许可信息。";
                 default:
-                    return "↑↓ 选择一项，Enter 执行。第一次使用请先「选择游戏目录」。";
+                    if (action.StartsWith("launch:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        TrackInfo track = Tracks.ById(action.Substring("launch:".Length));
+                        return "用 " + track.Name + " 启动本游戏：" + track.Blurb
+                            + " 各线路的 cache/data 互不干扰，可随时换。";
+                    }
+                    if (action.StartsWith("track:", StringComparison.OrdinalIgnoreCase))
+                        return "切换到这条线路：之后启动、日志、设置、更新都跟着它走。没装的话会先下载安装。";
+                    return "↑↓ 选择，Enter 执行。";
             }
         }
 
@@ -2200,6 +2222,20 @@ namespace LarpZhLauncher
                 return;
             }
 
+            // 启动行：直接按那条线路启动
+            if (action.StartsWith("launch:", StringComparison.OrdinalIgnoreCase))
+            {
+                LaunchTrack(action.Substring("launch:".Length));
+                return;
+            }
+
+            if (action == "series")
+            {
+                _seriesS = !_seriesS;
+                Rebuild();
+                return;
+            }
+
             // 线路行：已安装就切过去，没装就问一句然后开始装
             if (action.StartsWith("track:", StringComparison.OrdinalIgnoreCase))
             {
@@ -2220,7 +2256,13 @@ namespace LarpZhLauncher
             switch (action)
             {
                 case "launch-x":
+                    LaunchTrack(_trackId);
+                    break;
                 case "launch-s":
+                    _seriesS = true;
+                    LaunchTrack(_trackId);
+                    break;
+                case "launch-legacy":
                     if (_process != null)
                     {
                         ShowMessage("游戏已经在运行", "同一个 Larp 目录同时只能跑一个实例。\n等当前这个退出，或者先关掉游戏窗口。");
@@ -2646,6 +2688,25 @@ namespace LarpZhLauncher
 
         // ------------------------------------------------------------ 动作
 
+
+        /// <summary>按指定线路启动（会先把该线路设为当前，日志/设置跟着走）。</summary>
+        void LaunchTrack(string trackId)
+        {
+            TrackInfo track = Tracks.ById(trackId);
+            string baseDir = InstallBase();
+            string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
+            if (root == null || !Paths.IsLarpRoot(root))
+            {
+                ShowMessage("启动游戏", track.Name + " 还没有安装。\n去「显卡与线路」里点它一装就好。");
+                return;
+            }
+
+            _trackId = track.Id;
+            Paths.WriteConfig("track", track.Id);
+            _larpRoot = root;
+            Paths.SaveLarpRoot(root);
+            Launch(_seriesS);
+        }
 
         void Launch(bool seriesS)
         {
