@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.1.0")]
-[assembly: AssemblyFileVersion("2.0.1.0")]
+[assembly: AssemblyVersion("2.0.2.0")]
+[assembly: AssemblyFileVersion("2.0.2.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.1";
+        public const string Version = "2.0.2";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1585,6 +1585,7 @@ namespace LarpZhLauncher
         }
 
         /// <summary>修改器：worldsmith.dll 放进当前线路的 mods\。</summary>
+        /// <summary>修改器：worldsmith.dll 一次装进**所有已安装线路**的 mods\（三条线的加载器都认）。</summary>
         void InstallTrainer()
         {
             if (_updateBusy) return;
@@ -1594,7 +1595,7 @@ namespace LarpZhLauncher
             _updateNote = "正在安装 WorldSmith…";
             Rebuild();
 
-            string root = _larpRoot;
+            string baseDir = InstallBase();
             var worker = new System.Threading.Thread(delegate()
             {
                 string result;
@@ -1616,12 +1617,30 @@ namespace LarpZhLauncher
                     if (dll == null) throw new InvalidOperationException("文件列表里没有 worldsmith.dll");
 
                     newest.AssetName = dll;
-                    string mods = Path.Combine(root, "mods");
-                    Directory.CreateDirectory(mods);
-                    string target = Path.Combine(mods, "worldsmith.dll");
-                    Updater.Download(best, newest.UpdateUrl, target, 300000, null);
+                    string temp = Path.Combine(Path.GetTempPath(), dll);
+                    Updater.Download(best, newest.UpdateUrl, temp, 300000, null);
+                    Updater.VerifyPe(temp);
+                    long size = new FileInfo(temp).Length;
 
-                    result = "已安装 " + dll + "\n→ " + target + "\n\n进游戏按 F8 打开菜单。";
+                    var lines = new List<string>();
+                    int count = 0;
+                    foreach (TrackInfo track in Tracks.All)
+                    {
+                        string root = Tracks.RootFor(baseDir, track);
+                        if (root == null || !Paths.IsLarpRoot(root)) continue;
+                        string mods = Path.Combine(root, "mods");
+                        Directory.CreateDirectory(mods);
+                        File.Copy(temp, Path.Combine(mods, "worldsmith.dll"), true);
+                        lines.Add("· " + track.Name);
+                        count++;
+                    }
+                    try { File.Delete(temp); } catch { }
+
+                    if (count == 0) throw new InvalidOperationException("一条线路都没装，先在「显卡与线路」里装一条");
+
+                    result = "已安装 " + dll + "（" + size + " 字节，PE 校验通过）\n"
+                        + "装进了 " + count + " 条线路：\n" + string.Join("\n", lines.ToArray())
+                        + "\n\n进游戏按 F8 打开菜单（手柄 RB + 十字键左）。";
                 }
                 catch (Exception ex)
                 {

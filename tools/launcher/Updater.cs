@@ -487,6 +487,10 @@ namespace LarpZhLauncher
                     done += read;
                     if (progress != null) progress(done, total);
                 }
+
+                // 连接中途断开时 Read 会正常结束，文件却是残缺的；必须自己核对长度
+                if (total > 0 && done != total)
+                    throw new IOException("下载不完整：收到 " + done + " / " + total + " 字节（" + Path.GetFileName(file) + "）");
             }
         }
 
@@ -575,6 +579,30 @@ namespace LarpZhLauncher
                 }
             }
             return count;
+        }
+
+        /// <summary>校验一个 DLL 是不是完整的 PE 文件（截断的 DLL 加载会报 Windows 错误 193）。</summary>
+        public static void VerifyPe(string file)
+        {
+            byte[] head;
+            using (var stream = File.OpenRead(file))
+            {
+                head = new byte[0x200];
+                int read = stream.Read(head, 0, head.Length);
+                if (read < 0x40) throw new InvalidOperationException("文件太小，不是一个 DLL：" + file);
+            }
+            if (head[0] != (byte)'M' || head[1] != (byte)'Z')
+                throw new InvalidOperationException("不是一个 DLL（缺少 MZ 头）：" + file);
+
+            int peOffset = BitConverter.ToInt32(head, 0x3C);
+            if (peOffset <= 0 || peOffset + 6 > head.Length)
+                throw new InvalidOperationException("DLL 头损坏（e_lfanew 越界，多半是没下完）：" + file);
+            if (head[peOffset] != (byte)'P' || head[peOffset + 1] != (byte)'E')
+                throw new InvalidOperationException("DLL 头损坏（缺少 PE 签名，多半是没下完）：" + file);
+
+            ushort machine = BitConverter.ToUInt16(head, peOffset + 4);
+            if (machine != 0x8664 && machine != 0x14C)
+                throw new InvalidOperationException("DLL 的 PE 机器类型不认识：" + machine);
         }
 
         public static string Hash(string file)
