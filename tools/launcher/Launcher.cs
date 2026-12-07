@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.2.0")]
-[assembly: AssemblyFileVersion("2.0.2.0")]
+[assembly: AssemblyVersion("2.0.3.0")]
+[assembly: AssemblyFileVersion("2.0.3.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.2";
+        public const string Version = "2.0.3";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1495,7 +1495,8 @@ namespace LarpZhLauncher
 
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("安装 / 更新当前线路", "", "track-install"));
-            _rows.Add(Row.Item("安装 WorldSmith 修改器", "mods\\worldsmith.dll", "trainer-install"));
+            _rows.Add(Row.Item("安装 / 更新 WorldSmith 修改器", "装进所有线路", "trainer-install"));
+            _rows.Add(Row.Item("检查 / 修复修改器", "验证 DLL 是否完整", "trainer-check"));
             _rows.Add(Row.Item("打开项目 Releases 页", "浏览器", "track-page"));
             _rows.Add(Row.Hint("↑↓ 选择   Enter 执行   Esc 返回"));
 
@@ -1586,6 +1587,46 @@ namespace LarpZhLauncher
 
         /// <summary>修改器：worldsmith.dll 放进当前线路的 mods\。</summary>
         /// <summary>修改器：worldsmith.dll 一次装进**所有已安装线路**的 mods\（三条线的加载器都认）。</summary>
+        /// <summary>本地检查：每条已装线路的 worldsmith.dll 是否存在、是不是完整 PE。</summary>
+        void CheckTrainer()
+        {
+            string baseDir = InstallBase();
+            if (baseDir == null) { ShowMessage("检查修改器", "找不到安装位置。"); return; }
+
+            var lines = new List<string>();
+            int bad = 0;
+            foreach (TrackInfo track in Tracks.All)
+            {
+                string root = Tracks.RootFor(baseDir, track);
+                if (root == null || !Paths.IsLarpRoot(root)) continue;
+
+                string dll = Path.Combine(root, "mods", "worldsmith.dll");
+                if (!File.Exists(dll))
+                {
+                    lines.Add("· " + track.Name + "：没装");
+                    bad++;
+                    continue;
+                }
+
+                long size = new FileInfo(dll).Length;
+                try
+                {
+                    Updater.VerifyPe(dll);
+                    lines.Add("· " + track.Name + "：正常（" + (size / 1024) + " KB）");
+                }
+                catch (Exception ex)
+                {
+                    lines.Add("· " + track.Name + "：文件坏了 —— " + ex.Message);
+                    bad++;
+                }
+            }
+
+            string head = bad == 0
+                ? "都正常，进游戏按 F8 就有菜单。\n\n"
+                : "有 " + bad + " 条线路需要重装：点「安装 / 更新 WorldSmith 修改器」。\n\n";
+            ShowResult("检查修改器", head + string.Join("\n", lines.ToArray()));
+        }
+
         void InstallTrainer()
         {
             if (_updateBusy) return;
@@ -2303,6 +2344,7 @@ namespace LarpZhLauncher
                 case "tracks": _page = Page.Tracks; Rebuild(); break;
                 case "track-install": InstallTrack(CurrentTrack, true); break;
                 case "trainer-install": InstallTrainer(); break;
+                case "trainer-check": CheckTrainer(); break;
                 case "track-page": Shell(CurrentTrack.PageUrl); break;
                 case "update-check": StartUpdateCheck(); break;
                 case "update-apply": ApplyUpdate(); break;
