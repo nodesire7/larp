@@ -81,16 +81,15 @@ F10 → 语言 → 简体中文                    # 游戏内，立即生效
 |---|---|
 | ![选择目录](assets/launcher-folder.png) | ![着色器堆](assets/launcher-heap.png) |
 
-| 运行日志（已整理） | 一键导出 | 版本与更新 |
-|---|---|---|
-| ![日志](assets/launcher-log.png) | ![导出](assets/launcher-export.png) | ![更新](assets/launcher-update.png) |
+| 运行日志（已整理） | 一键导出 | 版本与更新 | 重编译前确认 |
+|---|---|---|---|
+| ![日志](assets/launcher-log.png) | ![导出](assets/launcher-export.png) | ![更新](assets/launcher-update.png) | ![确认](assets/launcher-update-confirm.png) |
 
 操作方式和游戏内菜单一致：`↑↓` 选，`Enter` 执行，`Esc` 返回/关闭；选中哪一项，列表下方就显示那一项的说明，最底下一行常驻键位提示。
 
 **日志页**会把 larp.exe 的输出整理成人能看的格式：剥掉 ANSI 颜色转义（原始日志里每行带好几个 ESC[..m，直接显示就是一堆 [2m），把 tracing 行压成 16:14:13 INFO 消息，按词折行并让续行对齐正文，按级别上色（INFO/WARN/ERROR）。F2 或菜单里的「导出运行日志」会写一份带抬头的 txt 到 Larp\logs\launcher-<时间>.log，可一键打开所在文件夹。
 
-**版本与更新页**会读 Larp\BUILD.txt 显示当前运行时版本，并从 GitHub 的 
-eleases.atom 查上游最新版；查询前会**并发测速**（GitHub 官方 + ghproxy.net / gh-proxy.com / ghfast.top / github.moeyy.xyz / hub.gitmirror.com），用最快的那条。检测到新版可以直接点「下载并更新到最新版」：只覆盖更新包里带的文件（in\、启动脚本、BUILD.txt），**不碰 cache\、data\、zh-cn\**，并用包内记录的 SHA-256 校验新的 larp.exe。想加自己的代理，在 %APPDATA%\larp-launcher\config.ini 里写 github_proxy=https://你的代理/。
+**版本与更新页**会读 `Larp\BUILD.txt` 显示当前运行时版本，并从 GitHub 的 `releases.atom` 查上游最新版；查询前会**并发测速**（GitHub 官方 + ghproxy.net / gh-proxy.com / ghfast.top / github.moeyy.xyz / hub.gitmirror.com），用最快的那条。检测到新版可以直接点「下载并更新到最新版」。要下载哪个文件**不是按名字拼的**：先读该 release 的真实文件列表，筛出 `-UPDATE.zip` 再按渠道（Windows / AMD / Linux）挑，挑不出来就弹「选择更新包」让你手动点。上游改过命名（v1.2.0 把 `-windows-nvidia-` 改成了 `-windows-`），按模板拼名字必然 404。更新只覆盖包里带的文件（`bin\`、启动脚本、`BUILD.txt`），**不碰 `cache\`、`data\`、`zh-cn\`**，并先用包内 BUILD.txt 记录的 SHA-256 校验新的 `larp.exe`；这次更新若会让着色器缓存失效（`Cache: FULL`）会先弹确认。想加自己的代理，在 `%APPDATA%\larp-launcher\config.ini` 里写 `github_proxy=https://你的代理/`。
 
 **没有任何系统弹窗**：选择游戏目录是一个面板内的文件夹浏览器（分页 + 上一级 + 就选这个文件夹），修着色器堆/加 Defender 白名单是面板内的选项页，出错提示也是面板内的一页，确认后回到原来的位置。
 

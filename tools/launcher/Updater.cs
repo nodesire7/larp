@@ -41,6 +41,8 @@ namespace LarpZhLauncher
         public bool Stable;
         public DateTime Updated;
         public string PageUrl;
+        public string AssetName;      // 真实资产名（从 releases/expanded_assets 读到）
+        public string CacheImpact;    // NONE / PARTIAL / FULL
 
         public string ChannelName
         {
@@ -51,21 +53,28 @@ namespace LarpZhLauncher
             }
         }
 
-        /// <summary>更新包的资产名，例如 larp-v1.1.11-windows-nvidia-UPDATE.zip。</summary>
-        public string UpdateAssetName
-        {
-            get
-            {
-                string suffix = Linux ? "linux-proton" : (Amd ? "windows-amd" : "windows-nvidia");
-                return "larp-v" + Version + "-" + suffix + "-UPDATE.zip";
-            }
-        }
+        /// <summary>该 release 提供的全部文件名（从页面读到的真实列表）。</summary>
+        public List<string> AllAssets = new List<string>();
 
+        /// <summary>下载地址只由“真实资产名”拼出；不知道文件名就返回空，绝不猜。</summary>
         public string UpdateUrl
         {
             get
             {
-                return "https://github.com/" + Updater.Repo + "/releases/download/" + Tag + "/" + UpdateAssetName;
+                if (string.IsNullOrEmpty(AssetName)) return "";
+                return "https://github.com/" + Updater.Repo + "/releases/download/" + Tag + "/" + AssetName;
+            }
+        }
+
+        /// <summary>更新对缓存的影响，给界面用。</summary>
+        public string CacheImpactText
+        {
+            get
+            {
+                if (string.Equals(CacheImpact, "FULL", StringComparison.OrdinalIgnoreCase)) return "首次启动会重编译着色器（几分钟）";
+                if (string.Equals(CacheImpact, "PARTIAL", StringComparison.OrdinalIgnoreCase)) return "首次启动会补建部分管线";
+                if (string.Equals(CacheImpact, "NONE", StringComparison.OrdinalIgnoreCase)) return "无需重编译，直接替换";
+                return "";
             }
         }
     }
@@ -190,6 +199,15 @@ namespace LarpZhLauncher
                     || (!release.Amd && !release.Linux && release.Title.IndexOf("Test", StringComparison.OrdinalIgnoreCase) < 0);
                 if (updated.Success) DateTime.TryParse(updated.Groups[1].Value, out release.Updated);
                 release.PageUrl = link.Success ? link.Groups[1].Value : ReleasesPage;
+
+                // 标题里的 "(Cache: NONE)" 或正文里的 "Shader Cache Impact ...: FULL."
+                Match cached = Regex.Match(release.Title, @"Cache:\s*(NONE|PARTIAL|FULL)", RegexOptions.IgnoreCase);
+                if (!cached.Success)
+                {
+                    Match content = Regex.Match(body, @"Shader Cache Impact[^<]*?(NONE|PARTIAL|FULL)", RegexOptions.IgnoreCase);
+                    if (content.Success) cached = content;
+                }
+                release.CacheImpact = cached.Success ? cached.Groups[1].Value.ToUpperInvariant() : "";
                 list.Add(release);
             }
             return list;
@@ -205,6 +223,134 @@ namespace LarpZhLauncher
                 if (best == null || CompareVersion(release.Version, best.Version) > 0) best = release;
             }
             return best;
+        }
+
+        /// <summary>
+        /// 读 release 的资产名列表。GitHub 会把资产名改来改去
+        /// （v1.1.x 是 larp-vX-windows-nvidia-UPDATE.zip，v1.2.0 变成 larp-vX-windows-UPDATE.zip），
+        /// 所以不能拼，必须从 releases/expanded_assets/&lt;tag&gt; 里取。
+        /// </summary>
+        public static List<string> FetchAssetNames(Endpoint endpoint, string tag, int timeoutMs)
+        {
+            var names = new List<string>();
+            string path = "https://github.com/" + Repo + "/releases/expanded_assets/" + tag;
+
+            // 代理通常只转发 /releases/download/ 这类二进制路径，对 expanded_assets 这种 HTML 会 404，
+            // 所以先试官方，再试代理。
+            string html = null;
+            foreach (string url in new string[] { path, endpoint.Prefix + path })
+            {
+                try
+                {
+                    string body = GetText(url, timeoutMs);
+                    if (!string.IsNullOrEmpty(body) && body.IndexOf("releases/download/", StringComparison.Ordinal) >= 0)
+                    {
+                        html = body;
+                        break;
+                    }
+                }
+                catch { }
+            }
+            if (html == null) return names;
+
+            foreach (Match match in Regex.Matches(html, "releases/download/[^\"]+"))
+            {
+                string value = match.Value;
+                int slash = value.LastIndexOf('/');
+                if (slash < 0) continue;
+                string name = value.Substring(slash + 1);
+                if (name.Length > 0 && !names.Contains(name)) names.Add(name);
+            }
+            return names;
+        }
+
+        /// <summary>
+        /// 从 release 的真实文件列表里挑更新包。
+        /// 返回 true 表示有把握（渠道关键词能明确对上）；false 表示需要让用户自己选。
+        /// 永远不拼文件名——上游改过命名规则（v1.2.0 把 -windows-nvidia- 改成了 -windows-）。
+        /// </summary>
+        public static bool ResolveUpdateAsset(Endpoint endpoint, UpstreamRelease release, bool amd, bool linux, int timeoutMs)
+        {
+            List<string> names = FetchAssetNames(endpoint, release.Tag, timeoutMs);
+            release.AllAssets = names;
+            release.AssetName = null;
+            if (names.Count == 0) return false;
+
+            string chosen;
+            bool confident = PickAsset(names, amd, linux, out chosen);
+            release.AssetName = chosen;
+            return confident && chosen != null;
+        }
+
+        /// <summary>选包规则：先用 UPDATE 包，没有再用 FULL；渠道词对得上就算有把握。</summary>
+        public static bool PickAsset(List<string> names, bool amd, bool linux, out string chosen)
+        {
+            chosen = null;
+            var updates = new List<string>();
+            var fulls = new List<string>();
+            foreach (string name in names)
+            {
+                string lower = name.ToLowerInvariant();
+                if (!lower.EndsWith(".zip")) continue;
+                if (lower.Contains("update")) updates.Add(name);
+                else if (lower.Contains("full")) fulls.Add(name);
+            }
+
+            List<string> pool = updates.Count > 0 ? updates : fulls;
+            if (pool.Count == 0) return false;
+            if (pool.Count == 1 && updates.Count > 0) { chosen = pool[0]; return true; }
+
+            string best = null;
+            int bestScore = 0;
+            int ties = 0;
+            foreach (string name in pool)
+            {
+                string lower = name.ToLowerInvariant();
+                int score = 0;
+                if (amd)
+                {
+                    if (lower.Contains("amd")) score += 4;
+                    if (lower.Contains("windows")) score += 2;
+                }
+                else if (linux)
+                {
+                    if (lower.Contains("linux")) score += 4;
+                    if (lower.Contains("proton")) score += 1;
+                }
+                else
+                {
+                    if (lower.Contains("windows")) score += 4;
+                    if (!lower.Contains("amd")) score += 2;
+                    if (lower.Contains("nvidia")) score += 1;
+                }
+                if (score > bestScore) { bestScore = score; best = name; ties = 1; }
+                else if (score == bestScore && score > 0) ties++;
+            }
+
+            chosen = best;
+            // 胜出者必须比其它候选明确更高分，否则交给用户选
+            return bestScore > 0 && ties == 1;
+        }
+
+        /// <summary>HEAD 一下，确认这个地址真能下载（用来在更新前发现 404）。</summary>
+        public static int HeadStatus(Endpoint endpoint, string url, int timeoutMs)
+        {
+            try
+            {
+                var request = (HttpWebRequest)WebRequest.Create(endpoint.Prefix + url);
+                request.Method = "HEAD";
+                request.UserAgent = "larp-launcher/" + AppInfo.Version;
+                request.Timeout = timeoutMs;
+                request.AllowAutoRedirect = true;
+                using (var response = (HttpWebResponse)request.GetResponse()) return (int)response.StatusCode;
+            }
+            catch (Exception ex)
+            {
+                var response = ex as WebException;
+                if (response != null && response.Response is HttpWebResponse)
+                    return (int)((HttpWebResponse)response.Response).StatusCode;
+                return -1;
+            }
         }
 
         public static int CompareVersion(string a, string b)
@@ -233,12 +379,22 @@ namespace LarpZhLauncher
             {
                 if (!File.Exists(file)) return "";
                 string text = File.ReadAllText(file, Encoding.UTF8);
-                // 两种格式都认：
+
+                // BUILD.txt 已经出现过三种排版，别依赖方括号，只认行首的 LARP vX.Y.Z：
                 //   v1.1.9  : larp v1.1.9 [Windows NVIDIA / Stable] - main 1c44a1e - ...
                 //   v1.1.11 : LARP v1.1.11 - Windows (NVIDIA) [Stable]
-                Match match = Regex.Match(text, @"(?im)^\s*larp\s+(v[\d.]+)[^\n]*\[([^\]]+)\]", RegexOptions.IgnoreCase);
+                //   v1.2.0  : LARP v1.2.0 (UPDATE - Windows NVIDIA (main))
+                Match match = Regex.Match(text, @"(?im)^\s*LARP\s+(v[\d.]+)", RegexOptions.IgnoreCase);
+                if (!match.Success) match = Regex.Match(text, @"(?im)\blarp\s+(v[\d.]+)", RegexOptions.IgnoreCase);
                 if (!match.Success) return "";
-                channel = match.Groups[2].Value.Trim();
+
+                bool amd = text.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool linux = text.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool test = text.IndexOf("Pre-release", StringComparison.OrdinalIgnoreCase) >= 0
+                    || text.IndexOf("[Test", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                channel = (linux ? "Linux / Proton" : (amd ? "AMD Radeon" : "Windows NVIDIA"))
+                    + " / " + (test ? "Test" : "Stable");
                 return match.Groups[1].Value;
             }
             catch { return ""; }

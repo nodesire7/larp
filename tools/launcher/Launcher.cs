@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "1.3.0";
+        public const string Version = "1.3.1";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -926,9 +926,10 @@ namespace LarpZhLauncher
     /// </summary>
     internal sealed class DialogPage
     {
-        public string Mode = "";          // message | heap | defender | folder
+        public string Mode = "";          // message | heap | defender | folder | export | confirm | assets
         public string Title = "";
         public readonly List<string> Body = new List<string>();
+        public readonly List<string> Items = new List<string>();   // 选择页的候选（资产名等）
         public string Path = "";
         public string Purpose = "";       // game | larp
         public int Page;
@@ -1221,6 +1222,16 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("移除排除项", "", "dlg:def:remove"));
                 _rows.Add(Row.Item("取消", "", "dlg:cancel"));
             }
+            else if (dialog.Mode == "assets")
+            {
+                for (int i = 0; i < dialog.Items.Count; i++)
+                    _rows.Add(Row.Item(dialog.Items[i], "", "dlg:asset:" + i));
+            }
+            else if (dialog.Mode == "confirm")
+            {
+                _rows.Add(Row.Item("继续更新", "", "dlg:apply"));
+                _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
             else if (dialog.Mode == "export")
             {
                 _rows.Add(Row.Item("打开所在文件夹", "", "dlg:reveal"));
@@ -1231,7 +1242,7 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("确定", "", "dlg:ok"));
             }
 
-            bool cancelling = dialog.Mode == "heap" || dialog.Mode == "defender";
+            bool cancelling = dialog.Mode == "heap" || dialog.Mode == "defender" || dialog.Mode == "confirm";
             _rows.Add(Row.Hint(cancelling
                 ? "↑↓ 选择   Enter 确认   Esc 取消"
                 : "↑↓ 选择   Enter 确认   Esc 关闭"));
@@ -1385,6 +1396,8 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Info("上游最新", _latest.Tag + "  [" + (_latest.Stable ? "Stable" : "Test") + "]  " + _latest.ChannelName));
             }
             _rows.Add(Row.Info("状态", _updateNote));
+            if (_latest != null && _latest.CacheImpactText.Length > 0)
+                _rows.Add(Row.Info("更新影响", _latest.CacheImpactText));
             _rows.Add(Row.Info("启动器", "v" + AppInfo.Version));
             bool newer = current.Length > 0
                 && Updater.CompareVersion(current.TrimStart('v', 'V'), AppInfo.LocalizedBaseline.TrimStart('v')) > 0;
@@ -1476,8 +1489,67 @@ namespace LarpZhLauncher
                 return;
             }
 
+            // 文件名来自 release 的真实列表；没把握就交给用户挑
+            _updateNote = "正在读取文件列表…";
+            Rebuild();
+            Application.DoEvents();
+
+            bool confident;
+            try
+            {
+                confident = Updater.ResolveUpdateAsset(_bestEndpoint, _latest, _latest.Amd, _latest.Linux, 20000);
+            }
+            catch (Exception ex)
+            {
+                ShowMessage("更新", "读取文件列表失败：" + ex.Message);
+                _updateNote = "读取失败";
+                Rebuild();
+                return;
+            }
+            _updateNote = "已选好更新包";
+
+            if (!confident || _latest.AssetName == null)
+            {
+                if (_latest.AllAssets.Count == 0)
+                {
+                    ShowMessage("更新", "拿不到这个版本的文件列表。\n可以点「打开 Releases 页面」手动下载。");
+                    Rebuild();
+                    return;
+                }
+
+                var picker = new DialogPage();
+                picker.Mode = "assets";
+                picker.Title = "选择更新包";
+                picker.Body.Add("自动挑不出来，请手动选一个：");
+                for (int i = 0; i < _latest.AllAssets.Count; i++)
+                {
+                    string name = _latest.AllAssets[i];
+                    if (!name.ToLowerInvariant().EndsWith(".zip")) continue;
+                    picker.Items.Add(name);
+                }
+                OpenDialog(picker);
+                return;
+            }
+
+            if (string.Equals(_latest.CacheImpact, "FULL", StringComparison.OrdinalIgnoreCase))
+            {
+                var confirm = new DialogPage();
+                confirm.Mode = "confirm";
+                confirm.Title = "更新到 " + _latest.Tag;
+                confirm.Body.Add(_latest.CacheImpactText + "。");
+                confirm.Body.Add("现在更新吗？");
+                OpenDialog(confirm);
+                return;
+            }
+
+            StartApplyUpdate();
+        }
+
+        void StartApplyUpdate()
+        {
             _updateBusy = true;
             _updateNote = "正在下载…";
+            _dialog = null;
             Rebuild();
 
             string root = _larpRoot;
@@ -1489,7 +1561,16 @@ namespace LarpZhLauncher
                 int lastPercent = -1;
                 try
                 {
-                    string file = Path.Combine(root, "update", target.UpdateAssetName);
+                    // 文件名一律来自 release 的真实文件列表，绝不拼
+                    bool confident = Updater.ResolveUpdateAsset(endpoint, target, target.Amd, target.Linux, 20000);
+                    if (!confident || target.AssetName == null)
+                        throw new InvalidOperationException("无法自动确定要下载哪个文件。\n请在「选择更新包」里手动挑一个。");
+
+                    int status = Updater.HeadStatus(endpoint, target.UpdateUrl, 30000);
+                    if (status != 200)
+                        throw new InvalidOperationException("下载地址不可用（HTTP " + status + "）：\n" + target.UpdateUrl);
+
+                    string file = Path.Combine(root, "update", target.AssetName);
                     Updater.Download(endpoint, target.UpdateUrl, file, 180000, delegate(long done, long total)
                     {
                         if (total <= 0) return;
@@ -2036,6 +2117,20 @@ namespace LarpZhLauncher
                 return;
             }
 
+            if (code.StartsWith("asset:", StringComparison.Ordinal))
+            {
+                int index;
+                if (int.TryParse(code.Substring("asset:".Length), out index)
+                    && _dialog != null && index >= 0 && index < _dialog.Items.Count)
+                {
+                    _latest.AssetName = _dialog.Items[index];
+                    _dialog = null;
+                    StartApplyUpdate();
+                }
+                return;
+            }
+
+            if (code == "apply") { StartApplyUpdate(); return; }
             if (code == "up") { FolderUp(); return; }
             if (code == "pick") { FolderPick(); return; }
             if (code.StartsWith("dir:", StringComparison.OrdinalIgnoreCase))
@@ -2465,6 +2560,14 @@ namespace LarpZhLauncher
                     return;
                 }
                 if (args[0] == "--selftest") { SelfTest(args.Length > 1 ? args[1] : null); return; }
+                if (args[0] == "--read-version")
+                {
+                    string channel;
+                    string version = Updater.CurrentVersion(args.Length > 1 ? args[1] : null, out channel);
+                    string target = args.Length > 2 ? args[2] : Path.Combine(Path.GetTempPath(), "larp-version.txt");
+                    File.WriteAllText(target, "version=" + version + " channel=" + channel + "\n", new UTF8Encoding(false));
+                    return;
+                }
                 if (args[0] == "--check-update") { CheckUpdate(args.Length > 1 ? args[1] : null); return; }
                 if (args[0] == "--update-now") { UpdateNow(args.Length > 1 ? args[1] : null); return; }
                 if (args[0] == "--metrics")
@@ -2577,8 +2680,17 @@ namespace LarpZhLauncher
                     report.AppendLine("newest=" + (newest == null ? "(none)" : newest.Tag + " | " + newest.Title));
                     if (newest != null)
                     {
-                        report.AppendLine("asset=" + newest.UpdateAssetName);
-                        report.AppendLine("url=" + newest.UpdateUrl);
+                        bool confident = Updater.ResolveUpdateAsset(best, newest, amd, linux, 20000);
+                        report.AppendLine("assets=" + newest.AllAssets.Count);
+                        foreach (string name in newest.AllAssets) report.AppendLine("  file: " + name);
+                        report.AppendLine("picked=" + (newest.AssetName ?? "(需要手动选)"));
+                        report.AppendLine("confident=" + confident);
+                        if (newest.AssetName != null)
+                        {
+                            report.AppendLine("url=" + newest.UpdateUrl);
+                            report.AppendLine("head=" + Updater.HeadStatus(best, newest.UpdateUrl, 30000));
+                        }
+                        report.AppendLine("cache=" + newest.CacheImpact);
                         if (current.Length > 0)
                             report.AppendLine("compare=" + Updater.CompareVersion(newest.Version, current.TrimStart('v', 'V')));
                     }
@@ -2624,7 +2736,15 @@ namespace LarpZhLauncher
                 return;
             }
 
-            string file = Path.Combine(root, "update", newest.UpdateAssetName);
+            bool confident = Updater.ResolveUpdateAsset(best, newest, amd, linux, 20000);
+            report.AppendLine("asset=" + (newest.AssetName ?? "(none)") + " confident=" + confident);
+            if (!confident || newest.AssetName == null)
+            {
+                report.AppendLine("error=无法确定要下载哪个文件，请在界面里手动选择");
+                WriteReport(report, outFile);
+                return;
+            }
+            string file = Path.Combine(root, "update", newest.AssetName);
             Updater.Download(best, newest.UpdateUrl, file, 120000, null);
             report.AppendLine("downloaded=" + new FileInfo(file).Length + " bytes -> " + file);
 
