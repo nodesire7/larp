@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.13.0")]
-[assembly: AssemblyFileVersion("2.0.13.0")]
+[assembly: AssemblyVersion("2.0.14.0")]
+[assembly: AssemblyFileVersion("2.0.14.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.13";
+        public const string Version = "2.0.14";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1435,13 +1435,28 @@ namespace LarpZhLauncher
             return null;
         }
 
+        /// <summary>
+        /// 一条线路该落在哪个目录：
+        ///   · 官方线优先用当前正在用的运行时（用户可能把它改名过，不能硬拼 Larp）
+        ///   · 其它线用 &lt;基座&gt;\&lt;线路目录&gt;，不存在也算——安装/更新时负责创建
+        /// </summary>
+        string TrackRoot(TrackInfo track)
+        {
+            if (track == null) return null;
+            if (track.Id == "official" && _larpRoot != null && Paths.IsLarpRoot(_larpRoot)) return _larpRoot;
+
+            string baseDir = InstallBase();
+            if (baseDir == null) return null;
+            return Path.Combine(baseDir, track.Folder);
+        }
+
         /// <summary>把 _larpRoot 指到当前线路的目录（存在才算）。</summary>
         void ApplyTrackRoot()
         {
             string baseDir = InstallBase();
             if (baseDir == null) return;
             TrackInfo track = CurrentTrack;
-            string root = Tracks.RootFor(baseDir, track);
+            string root = TrackRoot(track);
             if (root != null && Paths.IsLarpRoot(root)) _larpRoot = root;
         }
 
@@ -1449,7 +1464,7 @@ namespace LarpZhLauncher
         {
             string baseDir = InstallBase();
             if (baseDir == null) return false;
-            string root = Tracks.RootFor(baseDir, track);
+            string root = TrackRoot(track);
             return root != null && Paths.IsLarpRoot(root);
         }
 
@@ -1457,7 +1472,7 @@ namespace LarpZhLauncher
         {
             string baseDir = InstallBase();
             if (baseDir == null) return "";
-            string root = Tracks.RootFor(baseDir, track);
+            string root = TrackRoot(track);
             if (root == null || !Paths.IsLarpRoot(root)) return "";
             string channel;
             return Updater.CurrentVersion(root, out channel);
@@ -1551,7 +1566,7 @@ namespace LarpZhLauncher
                         }));
                     });
 
-                    string root = Tracks.RootFor(baseDir, track);
+                    string root = TrackRoot(track);
                     Directory.CreateDirectory(root);
                     int count = Updater.ExtractAll(zip, root);
                     try { File.Delete(zip); } catch { }
@@ -1594,7 +1609,7 @@ namespace LarpZhLauncher
             int bad = 0;
             foreach (TrackInfo track in Tracks.All)
             {
-                string root = Tracks.RootFor(baseDir, track);
+                string root = TrackRoot(track);
                 if (root == null || !Paths.IsLarpRoot(root)) continue;
 
                 string dll = Path.Combine(root, "mods", "worldsmith.dll");
@@ -1664,7 +1679,7 @@ namespace LarpZhLauncher
                     int count = 0;
                     foreach (TrackInfo track in Tracks.All)
                     {
-                        string root = Tracks.RootFor(baseDir, track);
+                        string root = TrackRoot(track);
                         if (root == null || !Paths.IsLarpRoot(root)) continue;
                         string mods = Path.Combine(root, "mods");
                         Directory.CreateDirectory(mods);
@@ -1747,7 +1762,7 @@ namespace LarpZhLauncher
 
             TrackInfo track = Tracks.ById(trackId);
             string baseDir = InstallBase();
-            string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
+            string root = TrackRoot(track);
             string repo = track.Repo;
 
             var worker = new System.Threading.Thread(delegate()
@@ -1806,7 +1821,7 @@ namespace LarpZhLauncher
 
             TrackInfo track = Tracks.ById(_latestFor);
             string baseDir = InstallBase();
-            string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
+            string root = TrackRoot(track);
             if (root == null) { ShowMessage("更新", "找不到安装位置。"); return; }
 
             string channel;
@@ -2785,7 +2800,7 @@ namespace LarpZhLauncher
         {
             TrackInfo track = Tracks.ById(trackId);
             string baseDir = InstallBase();
-            string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
+            string root = TrackRoot(track);
             if (root == null || !Paths.IsLarpRoot(root))
             {
                 ShowMessage("启动游戏", track.Name + " 还没有安装。\n去「显卡与线路」里点它一装就好。");
