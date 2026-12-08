@@ -16,7 +16,7 @@
 //   3. 按上游 bin\launch.ps1 完全相同的规则设 LARP_* 并启动 bin\larp.exe
 //
 // 汉化 / 整合：A-FEI-     网盘：https://pan.gbtgame.me
-// 许可：GPL-3.0-or-later（上游 https://github.com/gamingwithhomie/larp）
+// 许可：GPL-3.0-or-later（上游 https://github.com/larpcity/larp）
 //
 // 构建：powershell -File tools\launcher\build.ps1
 
@@ -40,9 +40,9 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("larp 简体中文整合包 - 独立启动器（GPL-3.0-or-later）")]
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
-[assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.8.0")]
-[assembly: AssemblyFileVersion("2.0.8.0")]
+[assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
+[assembly: AssemblyVersion("2.0.9.0")]
+[assembly: AssemblyFileVersion("2.0.9.0")]
 
 namespace LarpZhLauncher
 {
@@ -52,9 +52,9 @@ namespace LarpZhLauncher
         public const string Author = "A-FEI-";
         public const string NetDisk = "https://pan.gbtgame.me";
         public const string NetDiskText = "pan.gbtgame.me";
-        public const string Upstream = "https://github.com/gamingwithhomie/larp";
+        public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.8";
+        public const string Version = "2.0.9";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1108,7 +1108,7 @@ namespace LarpZhLauncher
                 anyTrack = true;
 
                 string version = TrackVersion(track);
-                _rows.Add(Row.Item("启动 · " + track.Name, version.Length > 0 ? version : "已安装", "launch:" + track.Id));
+                _rows.Add(Row.Item(track.Name, version.Length > 0 ? version : "已安装", "launch:" + track.Id));
             }
             if (!anyTrack)
                 _rows.Add(Row.Item("启动游戏", "还没装线路，去「显卡与线路」", "tracks"));
@@ -1402,7 +1402,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Line());
             _rows.Add(Row.Info("汉化 / 整合", AppInfo.Author));
             _rows.Add(Row.Info("资源网盘", AppInfo.NetDiskText));
-            _rows.Add(Row.Info("上游项目", "github.com/gamingwithhomie/larp"));
+            _rows.Add(Row.Info("上游项目", "github.com/larpcity/larp"));
             _rows.Add(Row.Info("许可", "GPL-3.0-or-later"));
             _rows.Add(Row.Info("版本", "v" + AppInfo.Version + "（界面与游戏内 F10 菜单同款）"));
             _rows.Add(Row.Hint("本程序不含任何游戏文件   Esc 返回"));
@@ -1479,7 +1479,7 @@ namespace LarpZhLauncher
             if (_gpu != null && _gpu.Known)
             {
                 TrackInfo recommended = Tracks.Recommended(_gpu);
-                _rows.Add(Row.Info("推荐线路", _gpu.VendorName + " → " + recommended.Name));
+                _rows.Add(Row.Info("推荐线路", recommended.Name));
             }
             _rows.Add(Row.Info("当前线路", current.Name));
             _rows.Add(Row.Info("安装位置", _larpRoot ?? "（未安装）"));
@@ -1490,7 +1490,7 @@ namespace LarpZhLauncher
             {
                 string version = TrackVersion(track);
                 string value = version.Length > 0 ? version : "未安装";
-                _rows.Add(Row.Item("用 " + track.Name, value, "track:" + track.Id));
+                _rows.Add(Row.Item(track.Name, value, "track:" + track.Id));
             }
 
             _rows.Add(Row.Line());
