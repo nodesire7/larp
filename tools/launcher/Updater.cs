@@ -271,8 +271,16 @@ namespace LarpZhLauncher
             return newest;
         }
 
-        /// <summary>从真实文件列表里拿 zip：优先 UPDATE，其次 FULL，跳过 Linux 包。</summary>
+        /// <summary>
+        /// 从真实文件列表里拿 zip：只排除 Linux 包，其余都算候选。
+        /// 有 UPDATE 优先 UPDATE，其次 FULL；都没有就直接用第一个（DelusionFix 的包名两种都没有）。
+        /// </summary>
         public static string PickZip(List<string> names, bool preferUpdate)
+        {
+            return PickZip(names, preferUpdate, false);
+        }
+
+        public static string PickZip(List<string> names, bool preferUpdate, bool preferEightGb)
         {
             var zips = new List<string>();
             foreach (string name in names)
@@ -283,6 +291,15 @@ namespace LarpZhLauncher
                 zips.Add(name);
             }
             if (zips.Count == 0) return null;
+
+            // 低显存卡优先 8GB 包；高显存卡优先非 8GB 包
+            var preferred = new List<string>();
+            foreach (string name in zips)
+            {
+                bool eight = name.ToLowerInvariant().Contains("8gb");
+                if (eight == preferEightGb) preferred.Add(name);
+            }
+            if (preferred.Count > 0) zips = preferred;
 
             string wanted = preferUpdate ? "update" : "full";
             string other = preferUpdate ? "full" : "update";
@@ -344,15 +361,15 @@ namespace LarpZhLauncher
         /// </summary>
         public static bool ResolveUpdateAsset(Endpoint endpoint, UpstreamRelease release, bool amd, bool linux, int timeoutMs)
         {
-            List<string> names = FetchAssetNames(endpoint, release.Tag, timeoutMs);
+            List<string> names = FetchAssetNames(endpoint, release.Repo, release.Tag, timeoutMs);
             release.AllAssets = names;
             release.AssetName = null;
             if (names.Count == 0) return false;
 
-            string chosen;
-            bool confident = PickAsset(names, amd, linux, out chosen);
+            bool eightGb = release.CacheImpact != null && release.CacheImpact.Length < 0;
+            string chosen = PickZip(names, true, eightGb);
             release.AssetName = chosen;
-            return confident && chosen != null;
+            return chosen != null;
         }
 
         /// <summary>选包规则：先用 UPDATE 包，没有再用 FULL；渠道词对得上就算有把握。</summary>
