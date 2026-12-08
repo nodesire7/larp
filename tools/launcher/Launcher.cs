@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.12.0")]
-[assembly: AssemblyFileVersion("2.0.12.0")]
+[assembly: AssemblyVersion("2.0.13.0")]
+[assembly: AssemblyFileVersion("2.0.13.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.12";
+        public const string Version = "2.0.13";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -959,7 +959,9 @@ namespace LarpZhLauncher
         bool _seriesS;           // 主页的“主机模拟”开关：false=X，true=S
         Endpoint _bestEndpoint;  // 测速胜出的下载源
         string _updateNote = "未检查";
-        string _checkTrackId;    // 版本页里正在检查/更新的线路
+        string _checkTrackId;    // 版本页里选中的线路
+        string _latestFor;       // _latest 属于哪条线路（防止串台）
+        int _checkGen;           // 检查代次：过期结果直接丢掉
         string _currentTitle;    // 当前已装版本在 Releases 上的原始标题
         bool _updateBusy;
         string _status = "准备就绪";
@@ -1706,7 +1708,9 @@ namespace LarpZhLauncher
             {
                 string version = TrackVersion(track);
                 string value = version.Length > 0 ? version : "未安装";
-                if (track.Id == active.Id && _latest != null) value += "   →   " + _latest.Tag;
+                bool newer = version.Length > 0 && _latest != null
+                    && !string.Equals(_latest.Tag, version, StringComparison.OrdinalIgnoreCase);
+                if (track.Id == _latestFor && newer) value += "   →   " + _latest.Tag;
                 _rows.Add(Row.Item(track.Name, value, "check:" + track.Id));
             }
 
@@ -1729,15 +1733,19 @@ namespace LarpZhLauncher
         /// <summary>测速 + 拉 atom + 比对版本，全在后台线程，完成后回主线程刷新。</summary>
         void StartUpdateCheck()
         {
-            if (_updateBusy) return;
+            // 允许新的一次检查顶掉旧的：用代次号判断谁的结果有效
+            int generation = ++_checkGen;
+            string trackId = string.IsNullOrEmpty(_checkTrackId) ? _trackId : _checkTrackId;
+            _checkTrackId = trackId;
+
             _updateBusy = true;
             _updateNote = "正在测速 + 读取发行版…";
             _latest = null;
+            _latestFor = null;
             _bestEndpoint = null;
-            _currentTitle = null;
             Rebuild();
 
-            TrackInfo track = Tracks.ById(_checkTrackId);
+            TrackInfo track = Tracks.ById(trackId);
             string baseDir = InstallBase();
             string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
             string repo = track.Repo;
@@ -1775,9 +1783,11 @@ namespace LarpZhLauncher
 
                 BeginInvoke(new Action(delegate()
                 {
+                    if (generation != _checkGen) return;   // 已经有更新的一次检查，丢掉这次结果
                     _updateBusy = false;
                     _bestEndpoint = best;
                     _latest = latest;
+                    _latestFor = trackId;
                     _updateNote = note;
                     Rebuild();
                 }));
@@ -1792,7 +1802,9 @@ namespace LarpZhLauncher
             if (_updateBusy) return;
             if (_latest == null) { ShowMessage("更新", "先点一次「检查所选线路」。"); return; }
 
-            TrackInfo track = Tracks.ById(_checkTrackId);
+            if (_latestFor == null) { ShowMessage("更新", "先点一次「检查所选线路」。"); return; }
+
+            TrackInfo track = Tracks.ById(_latestFor);
             string baseDir = InstallBase();
             string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
             if (root == null) { ShowMessage("更新", "找不到安装位置。"); return; }
