@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.10.0")]
-[assembly: AssemblyFileVersion("2.0.10.0")]
+[assembly: AssemblyVersion("2.0.11.0")]
+[assembly: AssemblyFileVersion("2.0.11.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.10";
+        public const string Version = "2.0.11";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -959,6 +959,7 @@ namespace LarpZhLauncher
         bool _seriesS;           // 主页的“主机模拟”开关：false=X，true=S
         Endpoint _bestEndpoint;  // 测速胜出的下载源
         string _updateNote = "未检查";
+        string _checkTrackId;    // 版本页里正在检查/更新的线路
         string _currentTitle;    // 当前已装版本在 Releases 上的原始标题
         bool _updateBusy;
         string _status = "准备就绪";
@@ -1487,13 +1488,6 @@ namespace LarpZhLauncher
             _rows.Add(Row.Info("对齐方式", "直接取 Releases 里最新的一条"));
             _rows.Add(Row.Line());
 
-            foreach (TrackInfo track in Tracks.All)
-            {
-                string version = TrackVersion(track);
-                string value = version.Length > 0 ? version : "未安装";
-                _rows.Add(Row.Item(track.Name, value, "track:" + track.Id));
-            }
-
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("安装 / 更新当前线路", "", "track-install"));
             _rows.Add(Row.Item("安装 / 更新 WorldSmith 修改器", "装进所有线路", "trainer-install"));
@@ -1703,33 +1697,29 @@ namespace LarpZhLauncher
 
         void BuildUpdatePage()
         {
-            string channel;
-            string current = Updater.CurrentVersion(_larpRoot, out channel);
-
             _rows.Add(Row.Title("版本与更新"));
-            string currentDisplay = current;
-            if (_currentTitle != null && _currentTitle.Length > 0) currentDisplay = _currentTitle;
-            _rows.Add(Row.Info("当前运行时", currentDisplay.Length > 0 ? currentDisplay : "（读不到 BUILD.txt）"));
-            if (_latest == null)
+            if (string.IsNullOrEmpty(_checkTrackId)) _checkTrackId = _trackId;
+            TrackInfo active = Tracks.ById(_checkTrackId);
+
+            // 每条线路一行：选中谁就检查/更新谁
+            foreach (TrackInfo track in Tracks.All)
             {
-                _rows.Add(Row.Info("上游最新", _updateBusy ? "检查中…" : "（点下面的「检查更新」）"));
+                string version = TrackVersion(track);
+                string value = version.Length > 0 ? version : "未安装";
+                if (track.Id == active.Id && _latest != null) value += "   →   " + _latest.Tag;
+                _rows.Add(Row.Item(track.Name, value, "check:" + track.Id));
             }
-            else
-            {
-                _rows.Add(Row.Info("上游最新", _latest.Title));
-            }
+
+            _rows.Add(Row.Line());
+            _rows.Add(Row.Info("当前检查", active.Name));
             _rows.Add(Row.Info("状态", _updateNote));
-            if (_latest != null && _latest.CacheImpactText.Length > 0)
-                _rows.Add(Row.Info("更新影响", _latest.CacheImpactText));
             _rows.Add(Row.Info("启动器", "v" + AppInfo.Version));
-            _rows.Add(Row.Info("汉化基线", AppInfo.LocalizedBaseline));
             _rows.Add(Row.Info("下载源", _bestEndpoint == null
                 ? "官方 + 5 个代理，自动测速取最快"
                 : _bestEndpoint.Name + "  " + _bestEndpoint.ElapsedMs + " ms"));
-            _rows.Add(Row.Line());
-            _rows.Add(Row.Item("检查更新（自动测速）", _updateBusy ? "进行中" : "", "update-check"));
-            _rows.Add(Row.Item("下载并更新到最新版", _latest == null ? "先检查" : "", "update-apply"));
-            _rows.Add(Row.Item("打开 Releases 页面", "浏览器", "update-page"));
+            _rows.Add(Row.Item("检查所选线路", _updateBusy ? "进行中" : "自动测速", "update-check"));
+            _rows.Add(Row.Item("下载并更新所选线路", _latest == null ? "先检查" : "→ " + _latest.Tag, "update-apply"));
+            _rows.Add(Row.Item("打开所选线路的 Releases", "浏览器", "update-page"));
             _rows.Add(Row.Hint("↑↓ 选择   Enter 执行   Esc 返回"));
 
             _status = _updateBusy ? "进行中…" : "";
@@ -1741,18 +1731,21 @@ namespace LarpZhLauncher
         {
             if (_updateBusy) return;
             _updateBusy = true;
-            _updateNote = "正在测速（官方 + 5 个代理）…";
+            _updateNote = "正在测速 + 读取发行版…";
             _latest = null;
             _bestEndpoint = null;
+            _currentTitle = null;
             Rebuild();
 
-            string root = _larpRoot;
-            bool includePre = _includePre;
+            TrackInfo track = Tracks.ById(_checkTrackId);
+            string baseDir = InstallBase();
+            string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
+            string repo = track.Repo;
+
             var worker = new System.Threading.Thread(delegate()
             {
                 Endpoint best = null;
                 UpstreamRelease latest = null;
-                string currentTitle = null;
                 string note;
                 try
                 {
@@ -1766,26 +1759,14 @@ namespace LarpZhLauncher
                     {
                         string channel;
                         string current = Updater.CurrentVersion(root, out channel);
-                        bool amd = channel.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
                         bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
-                        List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
+                        List<UpstreamRelease> releases = Updater.FetchReleases(repo, best, 20000);
                         latest = Updater.NewestFor(Updater.Newest(releases), releases, linux);
 
-                        // 找当前已装版本在 Releases 上的原始标题，用来原样显示
-                        string installedChannel;
-                        string installed = Updater.CurrentVersion(root, out installedChannel);
-                        foreach (UpstreamRelease release in releases)
-                        {
-                            if (installed.Length > 0
-                                && Updater.CompareVersion(release.Version, installed) == 0)
-                            {
-                                currentTitle = release.Title;
-                                break;
-                            }
-                        }
                         if (latest == null) note = "没有拿到发行版列表";
+                        else if (track.Id != "official") note = "最新版：" + latest.Tag + "（可直接更新/重装）";
                         else if (current.Length == 0) note = "最新版：" + latest.Tag;
-                        else if (Updater.CompareVersion(latest.Version, current.TrimStart('v', 'V')) > 0)
+                        else if (Updater.CompareVersion(latest.Version, current) > 0)
                             note = "有更新：可升到 " + latest.Tag;
                         else note = "已是最新（" + latest.Tag + "）";
                     }
@@ -1797,7 +1778,6 @@ namespace LarpZhLauncher
                     _updateBusy = false;
                     _bestEndpoint = best;
                     _latest = latest;
-                    _currentTitle = currentTitle;
                     _updateNote = note;
                     Rebuild();
                 }));
@@ -1810,13 +1790,19 @@ namespace LarpZhLauncher
         void ApplyUpdate()
         {
             if (_updateBusy) return;
-            if (_latest == null) { ShowMessage("更新", "先点一次「检查更新」，确认有新版后再更新。"); return; }
+            if (_latest == null) { ShowMessage("更新", "先点一次「检查所选线路」。"); return; }
+
+            TrackInfo track = Tracks.ById(_checkTrackId);
+            string baseDir = InstallBase();
+            string root = baseDir == null ? null : Tracks.RootFor(baseDir, track);
+            if (root == null) { ShowMessage("更新", "找不到安装位置。"); return; }
 
             string channel;
-            string current = Updater.CurrentVersion(_larpRoot, out channel);
-            if (current.Length > 0 && Updater.CompareVersion(_latest.Version, current.TrimStart('v', 'V')) <= 0)
+            string current = Updater.CurrentVersion(root, out channel);
+            if (track.Id == "official" && current.Length > 0
+                && Updater.CompareVersion(_latest.Version, current) <= 0)
             {
-                ShowMessage("更新", "当前已经是 " + current + "，不需要更新。");
+                ShowMessage("更新", track.Name + " 已经是 " + current + "，不需要更新。");
                 return;
             }
             if (Process.GetProcessesByName("larp").Length > 0
@@ -1826,60 +1812,62 @@ namespace LarpZhLauncher
                 return;
             }
 
-            // 文件名来自 release 的真实列表；没把握就交给用户挑
-            _updateNote = "正在读取文件列表…";
+            _updateBusy = true;
+            _updateNote = "正在下载…";
             Rebuild();
-            Application.DoEvents();
 
-            bool confident;
-            try
-            {
-                confident = Updater.ResolveUpdateAsset(_bestEndpoint, _latest, _latest.Amd, _latest.Linux, 20000);
-            }
-            catch (Exception ex)
-            {
-                ShowMessage("更新", "读取文件列表失败：" + ex.Message);
-                _updateNote = "读取失败";
-                Rebuild();
-                return;
-            }
-            _updateNote = "已选好更新包";
+            Endpoint endpoint = _bestEndpoint;
+            UpstreamRelease target = _latest;
+            bool official = track.Id == "official";
 
-            if (!confident || _latest.AssetName == null)
+            var worker = new System.Threading.Thread(delegate()
             {
-                if (_latest.AllAssets.Count == 0)
+                string result;
+                int lastPercent = -1;
+                try
                 {
-                    ShowMessage("更新", "拿不到这个版本的文件列表。\n可以点「打开 Releases 页面」手动下载。");
+                    Updater.ResolveUpdateAsset(endpoint, target, target.Amd, target.Linux, 20000);
+                    if (target.AssetName == null) throw new InvalidOperationException("取不到更新包文件名");
+
+                    int status = Updater.HeadStatus(endpoint, target.UpdateUrl, 30000);
+                    if (status != 200) throw new InvalidOperationException("下载地址不可用（HTTP " + status + "）");
+
+                    string file = Path.Combine(root, "update", target.AssetName);
+                    Updater.Download(endpoint, target.UpdateUrl, file, 600000, delegate(long done, long total)
+                    {
+                        if (total <= 0) return;
+                        int percent = (int)(done * 100 / total);
+                        if (percent == lastPercent) return;
+                        lastPercent = percent;
+                        BeginInvoke(new Action(delegate()
+                        {
+                            _updateNote = "正在下载 " + percent + "%";
+                            if (_page == Page.Update) Rebuild();
+                        }));
+                    });
+
+                    result = "已下载 " + Math.Round(new FileInfo(file).Length / 1048576.0, 1) + " MB\n";
+                    if (official) result += Updater.ApplyZip(file, root);
+                    else result += "已更新 " + Updater.ExtractAll(file, root) + " 个文件。";
+
+                    try { File.Delete(file); } catch { }
+
+                    string afterChannel;
+                    result += "\n\n当前版本：" + Updater.CurrentVersion(root, out afterChannel);
+                }
+                catch (Exception ex) { result = "更新失败：" + ex.Message; }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    _updateNote = "更新结束";
+                    _latest = null;
                     Rebuild();
-                    return;
-                }
-
-                var picker = new DialogPage();
-                picker.Mode = "assets";
-                picker.Title = "选择更新包";
-                picker.Body.Add("自动挑不出来，请手动选一个：");
-                for (int i = 0; i < _latest.AllAssets.Count; i++)
-                {
-                    string name = _latest.AllAssets[i];
-                    if (!name.ToLowerInvariant().EndsWith(".zip")) continue;
-                    picker.Items.Add(name);
-                }
-                OpenDialog(picker);
-                return;
-            }
-
-            if (string.Equals(_latest.CacheImpact, "FULL", StringComparison.OrdinalIgnoreCase))
-            {
-                var confirm = new DialogPage();
-                confirm.Mode = "confirm";
-                confirm.Title = "更新到 " + _latest.Tag;
-                confirm.Body.Add(_latest.CacheImpactText + "。");
-                confirm.Body.Add("现在更新吗？");
-                OpenDialog(confirm);
-                return;
-            }
-
-            StartApplyUpdate();
+                    ShowResult("更新 " + track.Name, result);
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
         }
 
         void StartApplyUpdate()
@@ -2299,6 +2287,16 @@ namespace LarpZhLauncher
                 return;
             }
 
+            // 版本页：选中要检查/更新的线路
+            if (action.StartsWith("check:", StringComparison.OrdinalIgnoreCase))
+            {
+                _checkTrackId = action.Substring("check:".Length);
+                _latest = null;
+                Rebuild();
+                StartUpdateCheck();
+                return;
+            }
+
             // 启动行：直接按那条线路启动
             if (action.StartsWith("launch:", StringComparison.OrdinalIgnoreCase))
             {
@@ -2366,7 +2364,9 @@ namespace LarpZhLauncher
                 case "update-check": StartUpdateCheck(); break;
                 case "update-channel": StartUpdateCheck(); break;
                 case "update-apply": ApplyUpdate(); break;
-                case "update-page": Shell(Updater.ReleasesPage); break;
+                case "update-page":
+                    Shell("https://github.com/" + Tracks.ById(_checkTrackId).Repo + "/releases");
+                    break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
                 case "about": _page = Page.About; Rebuild(); break;
             }
