@@ -1,4 +1,4 @@
-# 每周把上游 gamingwithhomie/larp 的 main 合进本 fork 的 zh-cn 分支。
+# 每周把上游 larpcity/larp 的 main 合进本 fork 的 zh-cn 分支。
 #
 # 汉化全部是本仓库新增的文件（zh-cn/ 目录），没有改动上游任何文件，
 # 所以正常情况下是零冲突自动合并。一旦出现冲突，工作流会 abort 并报红，
@@ -40,7 +40,7 @@ jobs:
 
       - name: Fetch upstream
         run: |
-          git remote add upstream https://github.com/gamingwithhomie/larp.git
+          git remote add upstream https://github.com/larpcity/larp.git
           git fetch upstream --tags --prune
 
       - name: Merge upstream/main

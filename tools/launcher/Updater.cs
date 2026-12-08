@@ -83,7 +83,11 @@ namespace LarpZhLauncher
 
     internal static class Updater
     {
-        public const string Repo = "gamingwithhomie/larp";
+        /// <summary>上游仓库（2026-12-08 改名：gamingwithhomie/larp → larpcity/larp）。</summary>
+        public const string Repo = "larpcity/larp";
+
+        /// <summary>旧地址仍会重定向，作为备用。</summary>
+        public static readonly string[] RepoAliases = { "larpcity/larp", "gamingwithhomie/larp" };
         public const string AtomUrl = "https://github.com/" + Repo + "/releases.atom";
         public const string ReleasesPage = "https://github.com/" + Repo + "/releases";
 
@@ -159,14 +163,28 @@ namespace LarpZhLauncher
         /// <summary>任意仓库的发行版列表（新的在前）。</summary>
         public static List<UpstreamRelease> FetchReleases(string repo, Endpoint endpoint, int timeoutMs)
         {
-            string url = endpoint.Prefix + "https://github.com/" + repo + "/releases.atom";
-            string xml;
-            try { xml = GetText(url, timeoutMs); }
-            catch (Exception ex)
+            var candidates = new List<string> { repo };
+            if (string.Equals(repo, Repo, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("拉取发行版列表失败（" + endpoint.Name + "）：" + Short(ex));
+                foreach (string alias in RepoAliases)
+                    if (!candidates.Contains(alias)) candidates.Add(alias);
             }
-            return ParseAtom(xml, repo);
+
+            Exception last = null;
+            foreach (string candidate in candidates)
+            {
+                try
+                {
+                    string url = endpoint.Prefix + "https://github.com/" + candidate + "/releases.atom";
+                    string xml = GetText(url, timeoutMs);
+                    List<UpstreamRelease> list = ParseAtom(xml, repo);
+                    if (list.Count > 0) return list;
+                }
+                catch (Exception ex) { last = ex; }
+            }
+
+            throw new InvalidOperationException("拉取发行版列表失败（" + endpoint.Name + "）："
+                + (last == null ? "响应为空" : Short(last)));
         }
 
         /// <summary>atom 是“最新在前”的顺序，第一条非预发布就是最新版——完全不看 tag 格式。</summary>
@@ -202,11 +220,7 @@ namespace LarpZhLauncher
                     if (at >= 0) tag = href.Substring(at + "/releases/tag/".Length).TrimEnd('/');
                 }
                 if (tag.Length == 0) continue;
-                // 官方仓库里的日期型/实验标签跳过；其它仓库（larp-amd 用日期标签）全部保留，
-                // 由 feed 顺序决定谁最新。
-                bool semver = Regex.IsMatch(tag, @"^v?\d+(?:\.\d+){1,2}(?:[.\-][\w.]+)?$", RegexOptions.IgnoreCase);
-                bool official = string.Equals(repo, Repo, StringComparison.OrdinalIgnoreCase);
-                if (official && !semver) continue;
+                // 不再按 tag 格式筛：feed 是“最新在前”，第一项就是最新的。
 
                 var release = new UpstreamRelease();
                 release.Repo = repo;
@@ -215,13 +229,16 @@ namespace LarpZhLauncher
                 release.Linux = tag.EndsWith("-linux", StringComparison.OrdinalIgnoreCase);
                 release.Amd = tag.EndsWith("-amd", StringComparison.OrdinalIgnoreCase);
 
-                string version = tag.TrimStart('v', 'V');
-                if (release.Linux) version = version.Substring(0, version.Length - "-linux".Length);
-                if (release.Amd) version = version.Substring(0, version.Length - "-amd".Length);
-                release.Version = version;
+                // 版本号只留数字段：v1.2.6-rc.1 → 1.2.6。
+                // 之前把整串拿来比，int.TryParse("6-rc") 失败当成 0，于是 1.2.6-rc.1 被判得比 1.2.5 还旧。
+                Match numeric = Regex.Match(tag, @"\d+(?:\.\d+)+");
+                release.Version = numeric.Success ? numeric.Value : tag.TrimStart('v', 'V');
 
-                release.Stable = release.Title.IndexOf("[Stable]", StringComparison.OrdinalIgnoreCase) >= 0
-                    || (!release.Amd && !release.Linux && release.Title.IndexOf("Test", StringComparison.OrdinalIgnoreCase) < 0);
+                bool pre = Regex.IsMatch(tag, @"-(rc|beta|alpha|preview|pre)", RegexOptions.IgnoreCase)
+                    || Regex.IsMatch(release.Title,
+                        @"pre-release|release candidate|\brc\b|\[Test\]|\(test\)|\[Pre-release",
+                        RegexOptions.IgnoreCase);
+                release.Stable = !pre;
                 if (updated.Success) DateTime.TryParse(updated.Groups[1].Value, out release.Updated);
                 release.PageUrl = link.Success ? link.Groups[1].Value : ReleasesPage;
 
@@ -238,16 +255,42 @@ namespace LarpZhLauncher
             return list;
         }
 
-        /// <summary>按渠道挑出最新的：AMD 构建跟 AMD 线，其余跟 Stable 线。</summary>
-        public static UpstreamRelease Newest(List<UpstreamRelease> list, bool wantAmd, bool wantLinux)
+        /// <summary>“对齐最新”就是 feed 的第一条——不看稳定/预发布，不看 tag 格式。</summary>
+        public static UpstreamRelease Newest(List<UpstreamRelease> list)
         {
-            UpstreamRelease best = null;
+            return list == null || list.Count == 0 ? null : list[0];
+        }
+
+        /// <summary>最新一条里属于这张卡的构建：只要不是 Linux 的（Windows 上装 Linux 包没意义）。</summary>
+        public static UpstreamRelease NewestFor(UpstreamRelease newest, List<UpstreamRelease> list, bool linux)
+        {
+            if (newest == null) return null;
+            if (newest.Linux == linux) return newest;
             foreach (UpstreamRelease release in list)
+                if (release.Linux == linux) return release;
+            return newest;
+        }
+
+        /// <summary>从真实文件列表里拿 zip：优先 UPDATE，其次 FULL，跳过 Linux 包。</summary>
+        public static string PickZip(List<string> names, bool preferUpdate)
+        {
+            var zips = new List<string>();
+            foreach (string name in names)
             {
-                if (release.Amd != wantAmd || release.Linux != wantLinux) continue;
-                if (best == null || CompareVersion(release.Version, best.Version) > 0) best = release;
+                string lower = name.ToLowerInvariant();
+                if (!lower.EndsWith(".zip")) continue;
+                if (lower.Contains("linux")) continue;
+                zips.Add(name);
             }
-            return best;
+            if (zips.Count == 0) return null;
+
+            string wanted = preferUpdate ? "update" : "full";
+            string other = preferUpdate ? "full" : "update";
+            foreach (string name in zips)
+                if (name.ToLowerInvariant().Contains(wanted)) return name;
+            foreach (string name in zips)
+                if (name.ToLowerInvariant().Contains(other)) return name;
+            return zips[0];
         }
 
         /// <summary>

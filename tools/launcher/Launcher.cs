@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.3.0")]
-[assembly: AssemblyFileVersion("2.0.3.0")]
+[assembly: AssemblyVersion("2.0.5.0")]
+[assembly: AssemblyFileVersion("2.0.5.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.3";
+        public const string Version = "2.0.5";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -952,7 +952,8 @@ namespace LarpZhLauncher
         bool _pendingAdd;
         int _cursor;             // 当前高亮的动作行
         int _logOffset;          // 日志页向上滚动的行数
-        UpstreamRelease _latest; // 上游最新发行版
+        UpstreamRelease _latest;      // 当前渠道的上游最新
+        bool _includePre;             // 兼容旧配置，已不再影响选包
         GpuInfo _gpu;            // 本机显卡
         string _trackId;         // 当前线路 official / amd / delusion
         bool _seriesS;           // 主页的“主机模拟”开关：false=X，true=S
@@ -1011,6 +1012,7 @@ namespace LarpZhLauncher
             _gameDir = Paths.ReadGameDir(_larpRoot);
 
             // 显卡 + 线路：选了非官方线路且它已装好，就切到它的目录
+            _includePre = string.Equals(Paths.ReadConfig("channel"), "preview", StringComparison.OrdinalIgnoreCase);
             _gpu = GpuInfo.Detect();
             _trackId = Paths.ReadConfig("track");
             if (string.IsNullOrEmpty(_trackId)) _trackId = Tracks.Recommended(_gpu).Id;
@@ -1483,6 +1485,7 @@ namespace LarpZhLauncher
             }
             _rows.Add(Row.Info("当前线路", current.Name));
             _rows.Add(Row.Info("安装位置", _larpRoot ?? "（未安装）"));
+            _rows.Add(Row.Info("对齐方式", "直接取 Releases 里最新的一条"));
             _rows.Add(Row.Line());
 
             foreach (TrackInfo track in Tracks.All)
@@ -1746,6 +1749,7 @@ namespace LarpZhLauncher
             Rebuild();
 
             string root = _larpRoot;
+            bool includePre = _includePre;
             var worker = new System.Threading.Thread(delegate()
             {
                 Endpoint best = null;
@@ -1766,12 +1770,12 @@ namespace LarpZhLauncher
                         bool amd = channel.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
                         bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
                         List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
-                        latest = Updater.Newest(releases, amd, linux);
-                        if (latest == null) note = "没有找到匹配当前渠道的发行版";
-                        else if (current.Length == 0) note = "已获取最新版";
+                        latest = Updater.NewestFor(Updater.Newest(releases), releases, linux);
+                        if (latest == null) note = "没有拿到发行版列表";
+                        else if (current.Length == 0) note = "最新版：" + latest.Tag;
                         else if (Updater.CompareVersion(latest.Version, current.TrimStart('v', 'V')) > 0)
                             note = "有更新：可升到 " + latest.Tag;
-                        else note = "已是最新";
+                        else note = "已是最新（" + latest.Tag + "）";
                     }
                 }
                 catch (Exception ex) { note = "检查失败：" + ex.Message; }
@@ -2347,6 +2351,7 @@ namespace LarpZhLauncher
                 case "trainer-check": CheckTrainer(); break;
                 case "track-page": Shell(CurrentTrack.PageUrl); break;
                 case "update-check": StartUpdateCheck(); break;
+                case "update-channel": StartUpdateCheck(); break;
                 case "update-apply": ApplyUpdate(); break;
                 case "update-page": Shell(Updater.ReleasesPage); break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
@@ -3055,7 +3060,7 @@ namespace LarpZhLauncher
                 try
                 {
                     List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
-                    UpstreamRelease newest = Updater.Newest(releases, amd, linux);
+                    UpstreamRelease newest = Updater.NewestFor(Updater.Newest(releases), releases, linux);
                     report.AppendLine("releases=" + releases.Count);
                     report.AppendLine("track=" + (linux ? "linux" : (amd ? "amd" : "nvidia/stable")));
                     report.AppendLine("newest=" + (newest == null ? "(none)" : newest.Tag + " | " + newest.Title));
@@ -3106,8 +3111,8 @@ namespace LarpZhLauncher
             bool amd = channel.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
             bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
             List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
-            UpstreamRelease newest = Updater.Newest(releases, amd, linux);
-            if (newest == null) { report.AppendLine("error=no matching release"); WriteReport(report, outFile); return; }
+            UpstreamRelease newest = Updater.NewestFor(Updater.Newest(releases), releases, linux);
+            if (newest == null) { report.AppendLine("error=no release"); WriteReport(report, outFile); return; }
             report.AppendLine("newest=" + newest.Tag);
 
             if (current.Length > 0 && Updater.CompareVersion(newest.Version, current.TrimStart('v', 'V')) <= 0)

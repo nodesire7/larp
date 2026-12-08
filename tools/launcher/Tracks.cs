@@ -241,15 +241,10 @@ namespace LarpZhLauncher
         }
 
         /// <summary>给界面看的一句话：这个 release 该下哪个文件。</summary>
+        /// <summary>选包统一规则：真实文件列表里不是 Linux 的 zip，优先 UPDATE，其次 FULL。</summary>
         public static string PickFor(TrackInfo track, List<string> names, int vramMb, bool updateOnly)
         {
-            if (track == null) return null;
-            switch (track.Id)
-            {
-                case "amd": return PickAmd(names);
-                case "delusion": return PickDelusion(names, vramMb);
-                default: return PickOfficial(names, updateOnly);
-            }
+            return Updater.PickZip(names, updateOnly);
         }
     }
 }
