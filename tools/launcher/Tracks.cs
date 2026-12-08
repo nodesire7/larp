@@ -167,18 +167,18 @@ namespace LarpZhLauncher
         {
             new TrackInfo
             {
-                Id = "official", Name = "官方 NVIDIA 线", Repo = "gamingwithhomie/larp", Folder = "Larp",
-                Blurb = "上游主线，本汉化的基线；NVIDIA 首选。", Targets = GpuVendor.Nvidia
+                Id = "official", Name = "LarpCity larp", Repo = "larpcity/larp", Folder = "Larp",
+                Blurb = "上游主线，本汉化的基线。", Targets = GpuVendor.Nvidia
             },
             new TrackInfo
             {
-                Id = "amd", Name = "AMD 线（CNF 构建）", Repo = "iceboerg00/larp-amd", Folder = "Larp-AMD",
-                Blurb = "CNF 的 AMD 构建，Radeon 优先。", Targets = GpuVendor.Amd
+                Id = "amd", Name = "CNF larp-amd", Repo = "iceboerg00/larp-amd", Folder = "Larp-AMD",
+                Blurb = "CNF 的 AMD 构建。", Targets = GpuVendor.Amd
             },
             new TrackInfo
             {
-                Id = "delusion", Name = "DelusionFix（修复/低显存）", Repo = "DelusionalWizard/DelusionFix", Folder = "Larp-Delusion",
-                Blurb = "社区修复 + 8GB 低显存优化 + GPU 修复工具；NVIDIA 可用。", Targets = GpuVendor.Nvidia
+                Id = "delusion", Name = "DelusionFix", Repo = "DelusionalWizard/DelusionFix", Folder = "Larp-Delusion",
+                Blurb = "社区修复与低显存优化。", Targets = GpuVendor.Nvidia
             },
         };
 

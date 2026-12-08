@@ -428,18 +428,31 @@ namespace LarpZhLauncher
 
         public static int CompareVersion(string a, string b)
         {
-            string[] left = (a ?? "").Split('.');
-            string[] right = (b ?? "").Split('.');
+            // 每段只取开头的数字："6-rc" → 6，这样 1.2.6-rc.1 才能正确地和 1.2.5 比
+            string[] left = (a ?? "").TrimStart('v', 'V').Split('.');
+            string[] right = (b ?? "").TrimStart('v', 'V').Split('.');
             int length = Math.Max(left.Length, right.Length);
             for (int i = 0; i < length; i++)
             {
-                int x = 0;
-                int y = 0;
-                if (i < left.Length) int.TryParse(left[i], out x);
-                if (i < right.Length) int.TryParse(right[i], out y);
+                int x = LeadingNumber(i < left.Length ? left[i] : "0");
+                int y = LeadingNumber(i < right.Length ? right[i] : "0");
                 if (x != y) return x < y ? -1 : 1;
             }
             return 0;
+        }
+
+        static int LeadingNumber(string part)
+        {
+            int value = 0;
+            int digits = 0;
+            foreach (char c in part ?? "")
+            {
+                if (c < '0' || c > '9') break;
+                value = value * 10 + (c - '0');
+                digits++;
+                if (digits > 9) break;
+            }
+            return value;
         }
 
         /// <summary>从 Larp\BUILD.txt 读当前版本与渠道。</summary>
@@ -454,54 +467,18 @@ namespace LarpZhLauncher
             try { text = File.ReadAllText(file, Encoding.UTF8); }
             catch { return ""; }
 
-            bool amdWord = text.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool linuxWord = text.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool testWord = text.IndexOf("Pre-release", StringComparison.OrdinalIgnoreCase) >= 0
-                || text.IndexOf("[Test", StringComparison.OrdinalIgnoreCase) >= 0;
+            // 原样显示上游自己写的版本号，不做任何归一化：
+            //   LarpCity v1.2.6-rc.1 - Windows NVIDIA (UPDATE)
+            //   larp v1.1.9 [Windows NVIDIA / Stable] - main ...
+            //   larp.exe built ... tag v2026.12.06-amd-4.5.1 ...
+            //   DelusionFix v1.5.2
+            Match match = Regex.Match(text, @"(?:LarpCity|LARP|larp|DelusionFix)[^\r\n]*?(\bv[\w][\w.\-]*)",
+                RegexOptions.IgnoreCase);
+            if (!match.Success) match = Regex.Match(text, @"\btag\s+(\bv[\w][\w.\-]*)", RegexOptions.IgnoreCase);
+            if (!match.Success) match = Regex.Match(text, @"(\bv\d[\w.\-]*)");
+            if (!match.Success) return "";
 
-            // 优先级：自家的 LARP 抬头 > tag vX > larp vX > 任意 vX.Y.Z
-            //   官方 v1.1.9  : larp v1.1.9 [Windows NVIDIA / Stable] - main ...
-            //   官方 v1.1.11 : LARP v1.1.11 - Windows (NVIDIA) [Stable]
-            //   官方 v1.2.0  : LARP v1.2.0 (UPDATE - Windows NVIDIA (main))
-            //   AMD          : larp.exe built ... tag v2026.12.06-amd-4.5.1 ... + larp v1.1.12-amd ...
-            //   DelusionFix  : DelusionFix v1.5.2
-            string version = null;
-
-            Match match = Regex.Match(text, @"(?im)^\s*(?:LARP|DelusionFix)\s+(v[\d.]+)");
-            if (match.Success) version = match.Groups[1].Value;
-
-            if (version == null)
-            {
-                match = Regex.Match(text, @"\btag\s+(v[\d.]+)", RegexOptions.IgnoreCase);
-                if (match.Success) version = match.Groups[1].Value;
-            }
-
-            if (version == null)
-            {
-                match = Regex.Match(text, @"(?im)\blarp\s+(v[\d.]+)", RegexOptions.IgnoreCase);
-                if (match.Success) version = match.Groups[1].Value;
-            }
-
-            if (version == null)
-            {
-                match = Regex.Match(text, @"\bv\d+(?:\.\d+)+");
-                if (!match.Success) return "";
-                version = match.Value;
-            }
-
-            // 渠道：官方写得很清楚；第三方按关键词判断
-            Match channelMatch = Regex.Match(text, @"\[([^\]]*(?:Stable|Test)[^\]]*)\]", RegexOptions.IgnoreCase);
-            if (channelMatch.Success)
-            {
-                channel = channelMatch.Groups[1].Value.Trim();
-            }
-            else
-            {
-                channel = (linuxWord ? "Linux / Proton" : (amdWord ? "AMD Radeon" : "Windows NVIDIA"))
-                    + " / " + (testWord ? "Test" : "Stable");
-            }
-
-            return version;
+            return match.Groups[1].Value;
         }
 
         /// <summary>下载到文件，回调 (已下载字节, 总字节)。</summary>

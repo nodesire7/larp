@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/gamingwithhomie/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.5.0")]
-[assembly: AssemblyFileVersion("2.0.5.0")]
+[assembly: AssemblyVersion("2.0.6.0")]
+[assembly: AssemblyFileVersion("2.0.6.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/gamingwithhomie/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.5";
+        public const string Version = "2.0.6";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1108,9 +1108,7 @@ namespace LarpZhLauncher
                 anyTrack = true;
 
                 string version = TrackVersion(track);
-                string value = (version.Length > 0 ? "v" + version.TrimStart('v', 'V') : "已安装")
-                    + "  ·  " + (_seriesS ? "Series S" : "Series X");
-                _rows.Add(Row.Item("启动 · " + track.Name, value, "launch:" + track.Id));
+                _rows.Add(Row.Item("启动 · " + track.Name, Glyphs.Fit(version.Length > 0 ? version : "已安装", 24), "launch:" + track.Id));
             }
             if (!anyTrack)
                 _rows.Add(Row.Item("启动游戏", "还没装线路，去「显卡与线路」", "tracks"));
@@ -1491,9 +1489,8 @@ namespace LarpZhLauncher
             foreach (TrackInfo track in Tracks.All)
             {
                 string version = TrackVersion(track);
-                string value = version.Length > 0 ? "v" + version.TrimStart('v', 'V') : "未安装";
-                if (track.Id == current.Id) value = "当前 · " + value;
-                _rows.Add(Row.Item("用 " + track.Name, value, "track:" + track.Id));
+                string value = version.Length > 0 ? version : "未安装";
+                _rows.Add(Row.Item("用 " + track.Name, Glyphs.Fit(value, 22), "track:" + track.Id));
             }
 
             _rows.Add(Row.Line());
@@ -1709,22 +1706,20 @@ namespace LarpZhLauncher
             string current = Updater.CurrentVersion(_larpRoot, out channel);
 
             _rows.Add(Row.Title("版本与更新"));
-            _rows.Add(Row.Info("当前运行时", current.Length > 0 ? current + "  " + channel : "（读不到 BUILD.txt）"));
+            _rows.Add(Row.Info("当前运行时", current.Length > 0 ? current : "（读不到 BUILD.txt）"));
             if (_latest == null)
             {
                 _rows.Add(Row.Info("上游最新", _updateBusy ? "检查中…" : "（点下面的「检查更新」）"));
             }
             else
             {
-                _rows.Add(Row.Info("上游最新", _latest.Tag + "  [" + (_latest.Stable ? "Stable" : "Test") + "]  " + _latest.ChannelName));
+                _rows.Add(Row.Info("上游最新", Glyphs.Fit(_latest.Tag, Columns - 24)));
             }
             _rows.Add(Row.Info("状态", _updateNote));
             if (_latest != null && _latest.CacheImpactText.Length > 0)
                 _rows.Add(Row.Info("更新影响", _latest.CacheImpactText));
             _rows.Add(Row.Info("启动器", "v" + AppInfo.Version));
-            bool newer = current.Length > 0
-                && Updater.CompareVersion(current.TrimStart('v', 'V'), AppInfo.LocalizedBaseline.TrimStart('v')) > 0;
-            _rows.Add(Row.Info("汉化基线", AppInfo.LocalizedBaseline + (newer ? "  （运行时已更新，文档可能滞后）" : "")));
+            _rows.Add(Row.Info("汉化基线", AppInfo.LocalizedBaseline));
             _rows.Add(Row.Info("下载源", _bestEndpoint == null
                 ? "官方 + 5 个代理，自动测速取最快"
                 : _bestEndpoint.Name + "  " + _bestEndpoint.ElapsedMs + " ms"));

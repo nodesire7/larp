@@ -99,9 +99,9 @@ F10 → 语言 → 简体中文                    # 游戏内，立即生效
 
 | 线路 | 上游（均为 GPL-3.0） | 目录 | 适合 |
 |---|---|---|---|
-| 官方 NVIDIA 线 | [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) | `Larp\` | NVIDIA，本汉化基线 |
-| AMD 线（CNF 构建） | [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | `Larp-AMD\` | Radeon |
-| DelusionFix（修复/低显存） | [DelusionalWizard/DelusionFix](https://github.com/DelusionalWizard/DelusionFix) | `Larp-Delusion\` | 修 bug、8GB 显存优化、带 GPU 修复工具 |
+| LarpCity larp | [larpcity/larp](https://github.com/gamingwithhomie/larp) | `Larp\` | NVIDIA，本汉化基线 |
+| CNF larp-amd | [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) | `Larp-AMD\` | Radeon |
+| DelusionFix | [DelusionalWizard/DelusionFix](https://github.com/DelusionalWizard/DelusionFix) | `Larp-Delusion\` | 修 bug、8GB 显存优化、带 GPU 修复工具 |
 
 切换线路只改启动器用哪个目录，**装包、启动、看日志、改设置都会跟着走**。没装的线路点一下就自动下载安装（同样从真实文件列表选包）。另外可以一键把 [WorldSmith 修改器](https://github.com/worldsmithh/WorldSmithTrainerVI)（`worldsmith.dll`）装进**所有已安装线路**的 `mods\`，三条线的加载器都认它（实测官方 / AMD / DelusionFix 启动日志里都是 `mod loaded mod_name=worldsmith`）。装好下载会自动校验 PE 头，避免连接中断导致的半截 DLL（那种会报 Windows 错误 193、按 F8 没反应）。进游戏按 **F8**（手柄 **RB + 十字键左**）打开。
 
