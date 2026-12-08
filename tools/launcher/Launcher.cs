@@ -41,8 +41,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.0.9.0")]
-[assembly: AssemblyFileVersion("2.0.9.0")]
+[assembly: AssemblyVersion("2.0.10.0")]
+[assembly: AssemblyFileVersion("2.0.10.0")]
 
 namespace LarpZhLauncher
 {
@@ -54,7 +54,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.0.9";
+        public const string Version = "2.0.10";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -959,6 +959,7 @@ namespace LarpZhLauncher
         bool _seriesS;           // 主页的“主机模拟”开关：false=X，true=S
         Endpoint _bestEndpoint;  // 测速胜出的下载源
         string _updateNote = "未检查";
+        string _currentTitle;    // 当前已装版本在 Releases 上的原始标题
         bool _updateBusy;
         string _status = "准备就绪";
         Color _statusTone = Ui.Dim;
@@ -1706,7 +1707,9 @@ namespace LarpZhLauncher
             string current = Updater.CurrentVersion(_larpRoot, out channel);
 
             _rows.Add(Row.Title("版本与更新"));
-            _rows.Add(Row.Info("当前运行时", current.Length > 0 ? current : "（读不到 BUILD.txt）"));
+            string currentDisplay = current;
+            if (_currentTitle != null && _currentTitle.Length > 0) currentDisplay = _currentTitle;
+            _rows.Add(Row.Info("当前运行时", currentDisplay.Length > 0 ? currentDisplay : "（读不到 BUILD.txt）"));
             if (_latest == null)
             {
                 _rows.Add(Row.Info("上游最新", _updateBusy ? "检查中…" : "（点下面的「检查更新」）"));
@@ -1749,6 +1752,7 @@ namespace LarpZhLauncher
             {
                 Endpoint best = null;
                 UpstreamRelease latest = null;
+                string currentTitle = null;
                 string note;
                 try
                 {
@@ -1766,6 +1770,19 @@ namespace LarpZhLauncher
                         bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
                         List<UpstreamRelease> releases = Updater.FetchReleases(best, 20000);
                         latest = Updater.NewestFor(Updater.Newest(releases), releases, linux);
+
+                        // 找当前已装版本在 Releases 上的原始标题，用来原样显示
+                        string installedChannel;
+                        string installed = Updater.CurrentVersion(root, out installedChannel);
+                        foreach (UpstreamRelease release in releases)
+                        {
+                            if (installed.Length > 0
+                                && Updater.CompareVersion(release.Version, installed) == 0)
+                            {
+                                currentTitle = release.Title;
+                                break;
+                            }
+                        }
                         if (latest == null) note = "没有拿到发行版列表";
                         else if (current.Length == 0) note = "最新版：" + latest.Tag;
                         else if (Updater.CompareVersion(latest.Version, current.TrimStart('v', 'V')) > 0)
@@ -1780,6 +1797,7 @@ namespace LarpZhLauncher
                     _updateBusy = false;
                     _bestEndpoint = best;
                     _latest = latest;
+                    _currentTitle = currentTitle;
                     _updateNote = note;
                     Rebuild();
                 }));

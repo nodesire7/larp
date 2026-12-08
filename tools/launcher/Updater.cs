@@ -426,10 +426,30 @@ namespace LarpZhLauncher
             }
         }
 
+        /// <summary>只留数字部分：v1.2.6-rc.1 → 1.2.6</summary>
+        public static string NormalizeVersion(string version)
+        {
+            Match match = Regex.Match(version ?? "", @"\d+(?:\.\d+)*");
+            return match.Success ? match.Value : (version ?? "").Trim();
+        }
+
         public static int CompareVersion(string a, string b)
         {
-            // 每段只取开头的数字："6-rc" → 6，这样 1.2.6-rc.1 才能正确地和 1.2.5 比
-            string[] left = (a ?? "").TrimStart('v', 'V').Split('.');
+            string[] left = NormalizeVersion(a).Split('.');
+            string[] right = NormalizeVersion(b).Split('.');
+            int length = Math.Max(left.Length, right.Length);
+            for (int i = 0; i < length; i++)
+            {
+                int x = LeadingNumber(i < left.Length ? left[i] : "0");
+                int y = LeadingNumber(i < right.Length ? right[i] : "0");
+                if (x != y) return x < y ? -1 : 1;
+            }
+            return 0;
+        }
+
+        static int UnusedCompareVersion(string a, string b)
+        {
+            string[] left = (a ?? "").Split('.');
             string[] right = (b ?? "").TrimStart('v', 'V').Split('.');
             int length = Math.Max(left.Length, right.Length);
             for (int i = 0; i < length; i++)
