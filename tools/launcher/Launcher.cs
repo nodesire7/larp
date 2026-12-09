@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.15.0")]
-[assembly: AssemblyFileVersion("2.2.15.0")]
+[assembly: AssemblyVersion("2.2.16.0")]
+[assembly: AssemblyFileVersion("2.2.16.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.15";
+        public const string Version = "2.2.16";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1872,7 +1872,8 @@ namespace LarpZhLauncher
             if (track.Id == "trainer")
             {
                 Updater.VerifyPe(file);
-                RemoveTrainerHotfix();
+                // 外置数据与 DLL 版本无关（2026.12.09.2 + 热修数据实机验证通过），
+                // 换 DLL 时不要顺手删掉它，否则用户会莫名回到"列表为空"。
                 int copied = 0;
                 foreach (TrackInfo other in Tracks.All)
                 {
@@ -2992,6 +2993,19 @@ namespace LarpZhLauncher
         static readonly string[] HotfixNames = ("animals.tsv appearance.txt emotes.tsv ipl-names.tsv liveries.tsv names.txt names2.txt ped-models.tsv prop-catalogue.tsv property-names.tsv props.txt unique-variants.tsv vehicle-names.txt vehicle-presets.tsv vehicle-slots.tsv vehicles.txt wardrobe.txt weapon-models.txt weapon-presets.txt").Split(' ');
         const string HotfixDllHash = "B2B2F15FEC4677BBEB984B124B8EA81C2DAEF38562C70DD67ADC1DFA87231456";
         const string HotfixZipHash = "E4B8264949A28D107FF3C01F5A7FC021DC113DC35BF8D0A73585D5195A14930C";
+        /// <summary>外置数据与 DLL 版本无关：只要求它是一张合法 DLL，大小合理。</summary>
+        static bool LooksLikeWorldsmith(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length < 1000000 || info.Length > 40000000) return false;
+                Updater.VerifyPe(path);
+                return true;
+            }
+            catch { return false; }
+        }
+
         static string HotfixHash(string path)
         {
             using (var stream = File.OpenRead(path))
@@ -3049,8 +3063,8 @@ namespace LarpZhLauncher
                     if (trackRoot == null) continue;
                     string dll = Path.Combine(trackRoot, "mods", "worldsmith.dll");
                     if (!File.Exists(dll)) continue;
-                    if (HotfixHash(dll) != HotfixDllHash)
-                        throw new IOException("存在其他版本修改器，共享数据目录不适合应用此修复。");
+                    if (!LooksLikeWorldsmith(dll))
+                        throw new IOException("检测到的不是 worldsmith.dll（PE 校验失败）。");
                     found++;
                 }
                 if (found == 0) throw new IOException("未检测到受影响的修改器 DLL。");

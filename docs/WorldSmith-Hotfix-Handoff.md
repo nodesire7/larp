@@ -133,3 +133,12 @@ https://github.com/nodesire7/larp/releases/download/worldsmith-hotfix-2026.12.09
 - [ ] 上游替换版故障状态确认
 
 结论：算法本地可复现，代码已提交，启动器已编译发布，但端到端链路未完成。主要阻塞是原始 DLL 归档，另有发布顺序和运行时兼容性待解决。此前多轮回复曾只汇报方案而未实际执行，后续以实际提交、CI 日志、资产哈希和实机结果为准。
+
+## 10. 后续：2026.12.09.2 实机验证结果（2026-12-09）
+
+- 原始 DLL 已归档：Release `worldsmith-source-2026.12.09`（资产 `worldsmith.dll`，SHA256 `b2b2f15f…`），并设置仓库变量 `WORLDSMITH_ORIGINAL_DLL_URL`。
+- 修复包已发布：Release `worldsmith-hotfix-2026.12.09`（prerelease）→ `worldsmith-hotfix.zip` 5,681,141 字节，SHA256 `e4b826…`，与脚本钉住的值一致（CI Ubuntu 构建）。
+- 启动器侧修复：确认框改为面板内对话框（原 Win32 MessageBox 让按钮看起来没反应），下载改为后台线程并显示百分比。
+- **关键结论**：外置数据覆盖与 DLL 版本无关。上游 `v2026.12.09.2`（`worldsmith.dll` 13,155,328 字节，SHA256 `c7d34144…`）配合本修复包，玩家实机确认车辆/模型列表恢复正常。
+- 因此：安装/更新官方 DLL 时**不再删除**外置数据；应用修复不再要求 DLL 哈希等于 `b2b2f15f…`，只校验它是合法 DLL。
+- 仍未完成：同标签 DLL 被替换的远端识别、启动器发布门禁、新版打包器（4×u64 名字表、32 字节步长）若要自行解包需重新逆向。
