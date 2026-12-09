@@ -165,20 +165,26 @@ namespace LarpZhLauncher
     {
         public static readonly TrackInfo[] All =
         {
+            // 写死四个上游：仓库 -> 目录。只取各自最新一次发布。
             new TrackInfo
             {
-                Id = "official", Name = "官方 NVIDIA 线", Repo = "larpcity/larp", Folder = "Larp",
-                Blurb = "上游主线，本汉化的基线。", Targets = GpuVendor.Nvidia
+                Id = "nvidia", Name = "官方 NVIDIA", Repo = "larpcity/larp", Folder = "Larp",
+                Targets = GpuVendor.Nvidia, Blurb = "larpcity/larp"
             },
             new TrackInfo
             {
-                Id = "amd", Name = "AMD 线（CNF 构建）", Repo = "iceboerg00/larp-amd", Folder = "Larp-AMD",
-                Blurb = "CNF 的 AMD 构建。", Targets = GpuVendor.Amd
+                Id = "amd", Name = "AMD", Repo = "iceboerg00/larp-amd", Folder = "Larp-AMD",
+                Targets = GpuVendor.Amd, Blurb = "iceboerg00/larp-amd"
             },
             new TrackInfo
             {
-                Id = "delusion", Name = "DelusionFix（修复/低显存）", Repo = "DelusionalWizard/DelusionFix", Folder = "Larp-Delusion",
-                Blurb = "社区修复与低显存优化。", Targets = GpuVendor.Nvidia
+                Id = "lowvram", Name = "低配显存", Repo = "DelusionalWizard/DelusionFix", Folder = "Larp-Delusion",
+                Targets = GpuVendor.Nvidia, Blurb = "DelusionalWizard/DelusionFix"
+            },
+            new TrackInfo
+            {
+                Id = "trainer", Name = "修改器", Repo = "worldsmithh/WorldSmithTrainerVI", Folder = "",
+                Targets = GpuVendor.Unknown, Blurb = "worldsmithh/WorldSmithTrainerVI"
             },
         };
 
@@ -192,7 +198,7 @@ namespace LarpZhLauncher
         public static TrackInfo Recommended(GpuInfo gpu)
         {
             if (gpu != null && gpu.Vendor == GpuVendor.Amd) return ById("amd");
-            return ById("official");
+            return ById("nvidia");
         }
 
         public static string RootFor(string gameDir, TrackInfo track)
@@ -241,10 +247,36 @@ namespace LarpZhLauncher
         }
 
         /// <summary>给界面看的一句话：这个 release 该下哪个文件。</summary>
-        /// <summary>选包统一规则：真实文件列表里不是 Linux 的 zip，优先 UPDATE，其次 FULL。</summary>
+        /// <summary>选包：按上游给的文件名挑，不做任何改名/拼名。</summary>
         public static string PickFor(TrackInfo track, List<string> names, int vramMb, bool updateOnly)
         {
-            return Updater.PickZip(names, updateOnly);
+            if (track == null || names == null || names.Count == 0) return null;
+            var lower = new List<string>();
+            foreach (string name in names) lower.Add(name.ToLowerInvariant());
+
+            if (track.Id == "trainer")
+            {
+                int i = lower.IndexOf("worldsmith.dll");
+                if (i >= 0) return names[i];
+                for (int k = 0; k < names.Count; k++)
+                    if (lower[k].EndsWith(".dll") && lower[k] != "winmm.dll") return names[k];
+                for (int k = 0; k < names.Count; k++)
+                    if (lower[k].EndsWith(".dll")) return names[k];
+                return null;
+            }
+
+            // 目录：排除 linux，其余 zip 都算
+            var zips = new List<int>();
+            for (int k = 0; k < names.Count; k++)
+                if (lower[k].EndsWith(".zip") && !lower[k].Contains("linux")) zips.Add(k);
+            if (zips.Count == 0) return null;
+
+            if (track.Id == "nvidia")
+                foreach (int k in zips) if (lower[k].Contains("windows")) return names[k];
+            if (track.Id == "lowvram")
+                foreach (int k in zips) if (lower[k].Contains("8gb")) return names[k];
+
+            return names[zips[0]];
         }
     }
 }
