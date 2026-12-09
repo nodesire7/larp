@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.3.0")]
-[assembly: AssemblyFileVersion("2.2.3.0")]
+[assembly: AssemblyVersion("2.2.4.0")]
+[assembly: AssemblyFileVersion("2.2.4.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.3";
+        public const string Version = "2.2.4";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1294,7 +1294,7 @@ namespace LarpZhLauncher
             }
             else if (dialog.Mode == "updates")
             {
-                _rows.Add(Row.Item("全部更新，然后启动", "", "dlg:updates-all"));
+                _rows.Add(Row.Item("更新并启动", "", "dlg:updates-all"));
                 _rows.Add(Row.Item("跳过，直接启动", "", "dlg:updates-skip"));
             }
             else if (dialog.Mode == "export")
@@ -2250,7 +2250,8 @@ namespace LarpZhLauncher
             {
                 string pending = _pendingLaunchTrack;
                 _dialog = null;
-                UpdateAllThenLaunch(pending);
+                Rebuild();
+                UpdateThenLaunch(pending);
                 return;
             }
 
@@ -2543,38 +2544,24 @@ namespace LarpZhLauncher
             if (_updateBusy) return;
             _updateBusy = true;
             _pendingLaunchTrack = trackId;
-            ShowProgress("检查上游更新", "正在测速…");
+
+            TrackInfo track = Tracks.ById(trackId);
+            string project = track.Project;
+            ShowProgress("检查更新", "正在检查 " + project + "…");
 
             var worker = new System.Threading.Thread(delegate()
             {
-                var outdated = new List<string>();
+                bool newer = false;
                 try
                 {
                     List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
                     Endpoint best = Updater.SpeedTest(endpoints, 8000);
-                    if (best == null)
+                    if (best != null)
                     {
-                        BeginInvoke(new Action(delegate()
-                        {
-                            _updateBusy = false;
-                            _dialog = null;
-                            Rebuild();
-                            LaunchTrack(trackId);
-                        }));
-                        return;
-                    }
-
-                    foreach (TrackInfo track in Tracks.All)
-                    {
-                        string name = track.Project;
-                        BeginInvoke(new Action(delegate() { ShowProgress("检查上游更新", "正在检查 " + name + "…"); }));
-                        try
-                        {
-                            List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
-                            UpstreamRelease newest = Updater.Newest(releases);
-                            if (newest != null && !HasTag(track, newest.Tag)) outdated.Add(track.Id);
-                        }
-                        catch { }
+                        BeginInvoke(new Action(delegate() { ShowProgress("检查更新", "正在读取 " + project + " 的上游版本…"); }));
+                        List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
+                        UpstreamRelease newest = Updater.Newest(releases);
+                        newer = newest != null && !HasTag(track, newest.Tag);
                     }
                 }
                 catch { }
@@ -2582,7 +2569,7 @@ namespace LarpZhLauncher
                 BeginInvoke(new Action(delegate()
                 {
                     _updateBusy = false;
-                    if (outdated.Count == 0)
+                    if (!newer)
                     {
                         _dialog = null;
                         Rebuild();
@@ -2592,12 +2579,8 @@ namespace LarpZhLauncher
 
                     var dialog = new DialogPage();
                     dialog.Mode = "updates";
-                    dialog.Title = "上游有新版本";
-                    foreach (string id in outdated)
-                    {
-                        TrackInfo track = Tracks.ById(id);
-                        dialog.Body.Add(track.Project + "：" + TitleOf(track));
-                    }
+                    dialog.Title = project + " 有新版本";
+                    dialog.Body.Add(TitleOf(track));
                     OpenDialog(dialog);
                 }));
             });
@@ -2718,40 +2701,35 @@ namespace LarpZhLauncher
         }
 
         /// <summary>把四条上游都更新一遍，然后启动。</summary>
-        void UpdateAllThenLaunch(string trackId)
+        void UpdateThenLaunch(string trackId)
         {
             _updateBusy = true;
-            ShowProgress("正在更新", "准备中…");
+            TrackInfo track = Tracks.ById(trackId);
+            string project = track.Project;
+            ShowProgress("正在更新", "正在更新 " + project + "…");
 
             var worker = new System.Threading.Thread(delegate()
             {
-                foreach (TrackInfo track in Tracks.All)
+                int lastPercent = -1;
+                try
                 {
-                    string name = track.Project;
-                    BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "正在更新 " + name + "…"); }));
-
-                    int lastPercent = -1;
-                    try
+                    string result = UpdateOne(track, delegate(long done, long total)
                     {
-                        string result = UpdateOne(track, delegate(long done, long total)
+                        if (total <= 0) return;
+                        int percent = (int)(done * 100 / total);
+                        if (percent == lastPercent) return;
+                        lastPercent = percent;
+                        BeginInvoke(new Action(delegate()
                         {
-                            if (total <= 0) return;
-                            int percent = (int)(done * 100 / total);
-                            if (percent == lastPercent) return;
-                            lastPercent = percent;
-                            BeginInvoke(new Action(delegate()
-                            {
-                                ShowProgress("正在更新", "正在更新 " + name + "…  " + percent + "%");
-                            }));
-                        });
-                        string line = "✓ " + result;
-                        BeginInvoke(new Action(delegate() { ProgressLine(line); }));
-                    }
-                    catch (Exception ex)
-                    {
-                        string line = "✗ " + name + "：" + ex.Message;
-                        BeginInvoke(new Action(delegate() { ProgressLine(line); }));
-                    }
+                            ShowProgress("正在更新", "正在更新 " + project + "…  " + percent + "%");
+                        }));
+                    });
+                    BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "✓ " + result); }));
+                }
+                catch (Exception ex)
+                {
+                    BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "✗ " + project + "：" + ex.Message); }));
+                    System.Threading.Thread.Sleep(1500);
                 }
 
                 BeginInvoke(new Action(delegate()
@@ -2759,7 +2737,7 @@ namespace LarpZhLauncher
                     _updateBusy = false;
                     _dialog = null;
                     Rebuild();
-                    if (trackId != null) LaunchTrack(trackId);
+                    LaunchTrack(trackId);
                 }));
             });
             worker.IsBackground = true;
