@@ -1,0 +1,26 @@
+name: WorldSmith data hotfix
+on:
+  workflow_dispatch:
+  push:
+    branches: [zh-cn]
+    paths:
+      - 'tools/worldsmith/**'
+      - '.github/workflows/worldsmith-hotfix.yml'
+permissions:
+  contents: write
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Download and recover
+        run: |
+          curl --fail --location --retry 3 https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/v2026.12.09/worldsmith.dll -o worldsmith.dll
+          python3 tools/worldsmith/recover.py worldsmith.dll worldsmith-hotfix.zip
+          echo 'e4b8264949a28d107ff3c01f5a7fc021dc113dc35bf8d0a73585d5195a14930c  worldsmith-hotfix.zip' | sha256sum -c -
+      - name: Publish independent prerelease
+        env:
+          GH_TOKEN: ${{ secrets.LAUNCHER_RELEASE_TOKEN || github.token }}
+        run: |
+          gh release view worldsmith-hotfix-2026.12.09 --repo "$GITHUB_REPOSITORY" || gh release create worldsmith-hotfix-2026.12.09 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "WorldSmith data hotfix" --notes "Optional data workaround; worldsmith by worldsmithh. GPL-3.0-or-later. Game runtime testing pending."
+          gh release upload worldsmith-hotfix-2026.12.09 worldsmith-hotfix.zip --repo "$GITHUB_REPOSITORY" --clobber
