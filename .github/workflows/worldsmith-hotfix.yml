@@ -1,6 +1,11 @@
 name: WorldSmith data hotfix
 on:
   workflow_dispatch:
+    inputs:
+      source_url:
+        description: 'Archived original DLL URL (optional; must match pinned SHA256)'
+        required: false
+        type: string
   push:
     branches: [zh-cn]
     paths:
@@ -14,8 +19,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Download and recover
+        env:
+          SOURCE_URL: ${{ inputs.source_url || vars.WORLDSMITH_ORIGINAL_DLL_URL || 'https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/v2026.12.09/worldsmith.dll' }}
         run: |
-          curl --fail --location --retry 3 https://github.com/worldsmithh/WorldSmithTrainerVI/releases/download/v2026.12.09/worldsmith.dll -o worldsmith.dll
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' "$SOURCE_URL" -o worldsmith.dll
+          echo 'b2b2f15fec4677bbeb984b124b8ea81c2daef38562c70dd67adc1dfa87231456  worldsmith.dll' | sha256sum -c - || { echo '::error::Original DLL unavailable or replaced; configure WORLDSMITH_ORIGINAL_DLL_URL with an archived matching file.'; exit 1; }
           python3 tools/worldsmith/recover.py worldsmith.dll worldsmith-hotfix.zip
           echo 'e4b8264949a28d107ff3c01f5a7fc021dc113dc35bf8d0a73585d5195a14930c  worldsmith-hotfix.zip' | sha256sum -c -
       - name: Publish independent prerelease
