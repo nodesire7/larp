@@ -97,6 +97,7 @@ $cscArgs = @(
     '/r:System.IO.Compression.dll',
     '/r:System.IO.Compression.FileSystem.dll',
     '/r:System.Management.dll',
+    '/r:System.Web.Extensions.dll',
     $source,
     $fontSource,
     $updaterSource,
