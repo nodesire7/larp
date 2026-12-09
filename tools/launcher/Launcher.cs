@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.8.0")]
-[assembly: AssemblyFileVersion("2.2.8.0")]
+[assembly: AssemblyVersion("2.2.9.0")]
+[assembly: AssemblyFileVersion("2.2.9.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.8";
+        public const string Version = "2.2.9";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -610,6 +610,66 @@ namespace LarpZhLauncher
                 File.WriteAllText(ConfigFile, string.Join("\r\n", keep.ToArray()) + "\r\n", new UTF8Encoding(false));
             }
             catch { }
+        }
+    }
+
+    internal static class LauncherSelfUpdate
+    {
+        public static string Prepare()
+        {
+            string json;
+            using (var client = new System.Net.WebClient())
+            {
+                client.Headers["User-Agent"] = "GBT-Larp-Launcher/" + AppInfo.Version;
+                json = client.DownloadString("https://api.github.com/repos/nodesire7/larp/releases/latest");
+            }
+            string tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"(v[0-9]+\\.[0-9]+\\.[0-9]+)\"").Groups[1].Value;
+            Version latest;
+            if (tag.Length == 0 || !Version.TryParse(tag.Substring(1), out latest) || latest.CompareTo(new Version(AppInfo.Version)) <= 0) return null;
+            string asset = "GTA6-Launcher-" + tag + ".exe";
+            string pattern = "\"name\"\\s*:\\s*\"" + Regex.Escape(asset) + "\"(?:(?!\"browser_download_url\").)*?\"digest\"\\s*:\\s*\"sha256:([a-fA-F0-9]{64})\"(?:(?!\"browser_download_url\").)*?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"";
+            Match m = Regex.Match(json, pattern, RegexOptions.Singleline);
+            string url = "https://github.com/nodesire7/larp/releases/download/" + tag + "/" + asset;
+            if (!m.Success || m.Groups[2].Value != url) throw new IOException("启动器发行包或 SHA256 不可用");
+            string staged = Path.Combine(Paths.ExeDir, ".gbt-launcher-" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                Updater.Download(new Endpoint { Name = "GitHub", Prefix = "" }, url, staged, 30000, null);
+                if (!string.Equals(Updater.Hash(staged), m.Groups[1].Value, StringComparison.OrdinalIgnoreCase)) throw new IOException("启动器 SHA256 校验失败");
+                if (FileVersionInfo.GetVersionInfo(staged).FileVersion != latest.ToString() + ".0") throw new IOException("启动器版本不匹配");
+                return staged;
+            }
+            catch { try { File.Delete(staged); } catch { } throw; }
+        }
+
+        public static void Apply(string[] args)
+        {
+            if (args.Length != 3) return;
+            string target = Path.GetFullPath(args[1]);
+            string self = Application.ExecutablePath;
+            if (!string.Equals(Path.GetDirectoryName(target), Path.GetDirectoryName(self), StringComparison.OrdinalIgnoreCase) ||
+                !Path.GetFileName(self).StartsWith(".gbt-launcher-", StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(target) || !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+            int pid;
+            if (!int.TryParse(args[2], out pid)) return;
+            string staged = self + ".swap";
+            string backup = target + ".gbt-backup";
+            bool replaced = false;
+            try
+            {
+                try { using (Process parent = Process.GetProcessById(pid)) { if (!parent.WaitForExit(15000)) throw new IOException("旧启动器未退出"); } }
+                catch (ArgumentException) { }
+                File.Copy(self, staged, false);
+                File.Replace(staged, target, backup, true);
+                replaced = true;
+                Process.Start(new ProcessStartInfo(target, "--updated") { WorkingDirectory = Path.GetDirectoryName(target), UseShellExecute = false });
+            }
+            catch (Exception ex)
+            {
+                if (replaced) { try { File.Replace(backup, target, null, true); } catch { } }
+                MessageBox.Show("启动器更新失败：" + ex.Message, AppInfo.Title);
+            }
+            finally { try { File.Delete(staged); } catch { } }
         }
     }
 
@@ -1172,6 +1232,33 @@ namespace LarpZhLauncher
             Activate();
             BringToFront();
             RefreshTitles();
+            CheckLauncherSelfUpdate();
+        }
+
+        void CheckLauncherSelfUpdate()
+        {
+            var worker = new System.Threading.Thread(delegate()
+            {
+                try
+                {
+                    string staged = LauncherSelfUpdate.Prepare();
+                    if (staged == null) return;
+                    BeginInvoke(new Action(delegate()
+                    {
+                        if (_process != null || _updateBusy) { try { File.Delete(staged); } catch { } return; }
+                        if (MessageBox.Show(this, "新版启动器已下载，立即更新并重启？", AppInfo.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) { try { File.Delete(staged); } catch { } return; }
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo(staged, "--apply-launcher-update \"" + Application.ExecutablePath + "\" " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
+                            Close();
+                        }
+                        catch (Exception ex) { ShowMessage("启动器更新失败", ex.Message); }
+                    }));
+                }
+                catch { }
+            });
+            worker.IsBackground = true;
+            worker.Start();
         }
 
         protected override void OnResize(EventArgs e)
@@ -3302,6 +3389,11 @@ namespace LarpZhLauncher
         [STAThread]
         static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--apply-launcher-update") { LauncherSelfUpdate.Apply(args); return; }
+            if (args.Length > 0 && args[0] == "--updated")
+            {
+                try { foreach (string file in Directory.GetFiles(Paths.ExeDir, ".gbt-launcher-*.exe")) { try { File.Delete(file); } catch { } } } catch { }
+            }
             try { Native.SetProcessDPIAware(); }
             catch { }
 
