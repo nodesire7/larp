@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.6.0")]
-[assembly: AssemblyFileVersion("2.2.6.0")]
+[assembly: AssemblyVersion("2.2.7.0")]
+[assembly: AssemblyFileVersion("2.2.7.0")]
 
 namespace LarpZhLauncher
 {
@@ -510,6 +510,8 @@ namespace LarpZhLauncher
             if (IsLarpRoot(manual)) return manual;
             foreach (string candidate in Nearby(ExeDir))
                 if (IsLarpRoot(candidate)) return candidate;
+            if (HasGame(ExeDir)) return null;
+            foreach (string candidate in Nearby(ExeDir)) if (HasGame(candidate)) return null;
             string configured = ReadConfig("larp_root");
             return IsLarpRoot(configured) ? configured : null;
         }
@@ -1508,13 +1510,17 @@ namespace LarpZhLauncher
             if (track == null) return null;
             // 只有当前正在用的线路就是官方线时才用 _larpRoot；否则会写进别人家的目录
             if (track.Id == "trainer") return null;
+            string manual = Paths.ReadConfig("manual_root");
+            if (Paths.TrackIdentity(manual) == track.Id) return manual;
             if (Paths.TrackIdentity(_larpRoot) == track.Id) return _larpRoot;
             foreach (string candidate in Paths.Nearby(Paths.ExeDir))
                 if (Paths.TrackIdentity(candidate) == track.Id) return candidate;
 
             string baseDir = InstallBase();
             if (baseDir == null) return null;
-            return Path.Combine(baseDir, track.Folder);
+            string target = Path.Combine(baseDir, track.Folder);
+            if (Paths.IsLarpRoot(target) && Paths.TrackIdentity(target) != track.Id) return null;
+            return target;
         }
 
         /// <summary>把 _larpRoot 指到当前线路的目录（存在才算）。</summary>
@@ -1648,7 +1654,7 @@ namespace LarpZhLauncher
             if (asset == null) throw new InvalidOperationException("这个 release 里没有可用的包");
 
             newest.AssetName = asset;
-            string file = Path.Combine(Path.GetTempPath(), asset);
+            string file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(asset));
             Updater.Download(best, newest.UpdateUrl, file, 600000, progress);
 
             if (track.Id == "trainer")
@@ -2518,7 +2524,13 @@ namespace LarpZhLauncher
                 {
                     if (!Paths.IsLarpRoot(path)) { ShowMessage("路径无效", "找不到 bin/larp.exe"); return; }
                     string id = Paths.TrackIdentity(path);
-                    if (id == null) { ShowMessage("无法识别线路", "请使用对应线路的标准目录名，或重新安装该线路。"); return; }
+                    if (id == null)
+                    {
+                        if (MessageBox.Show(this, "无法识别上游。确认此目录属于 " + CurrentTrack.Name + "？", "确认线路", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                        id = CurrentTrack.Id;
+                        try { File.WriteAllText(Path.Combine(path, ".gbt-track"), id); }
+                        catch (Exception ex) { ShowMessage("无法保存线路", ex.Message); return; }
+                    }
                     Paths.WriteConfig("manual_root", path);
                     _larpRoot = path;
                     _trackId = id;
