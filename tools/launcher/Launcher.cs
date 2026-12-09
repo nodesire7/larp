@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.1.0";
+        public const string Version = "2.2.0";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -920,7 +920,7 @@ namespace LarpZhLauncher
         }
     }
 
-    internal enum Page { Main, Log, About, Update, Tracks }
+    internal enum Page { Main, Log, About }
 
     /// <summary>
     /// 面板内的对话框。和主菜单共用一套 Row、配色和按键，所以弹窗不会突然变成系统样式。
@@ -1032,8 +1032,6 @@ namespace LarpZhLauncher
             if (_dialog != null) BuildDialogPage();
             else if (_page == Page.Log) BuildLogPage();
             else if (_page == Page.About) BuildAboutPage();
-            else if (_page == Page.Update) BuildUpdatePage();
-            else if (_page == Page.Tracks) BuildTracksPage();
             else BuildMainPage();
 
             int height = Ui.Px(Ui.Border) + Ui.Px(Ui.Margin);
@@ -1127,8 +1125,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("运行日志", _process == null ? "" : "运行中", "log"));
             _rows.Add(Row.Item("导出运行日志", "写入 logs 目录", "export"));
-            _rows.Add(Row.Item("版本与更新", "对齐上游开源版本", "update"));
-            _rows.Add(Row.Item("显卡与线路", _gpu == null || !_gpu.Known ? "" : _gpu.VendorName, "tracks"));
+            _rows.Add(Row.Item("安装 / 更新修改器", TrainerTagForUi().Length > 0 ? TrainerTagForUi() : "未安装", "trainer"));
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
 
@@ -1268,6 +1265,16 @@ namespace LarpZhLauncher
             {
                 _rows.Add(Row.Item("继续更新", "", "dlg:apply"));
                 _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
+            else if (dialog.Mode == "trainer")
+            {
+                _rows.Add(Row.Item("更新", "", "dlg:trainer-yes"));
+                _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
+            else if (dialog.Mode == "updates")
+            {
+                _rows.Add(Row.Item("全部更新，然后启动", "", "dlg:updates-all"));
+                _rows.Add(Row.Item("跳过，直接启动", "", "dlg:updates-skip"));
             }
             else if (dialog.Mode == "export")
             {
@@ -1490,115 +1497,8 @@ namespace LarpZhLauncher
             Rebuild();
         }
 
-        void BuildTracksPage()
-        {
-            TrackInfo current = CurrentTrack;
-            _rows.Add(Row.Title("显卡与线路"));
-
-            _rows.Add(Row.Info("显卡", _gpu == null ? "（未识别）" : _gpu.Display));
-            if (_gpu != null && _gpu.Known)
-            {
-                TrackInfo recommended = Tracks.Recommended(_gpu);
-                _rows.Add(Row.Info("推荐线路", recommended.Name));
-            }
-            _rows.Add(Row.Info("当前线路", current.Name));
-            _rows.Add(Row.Info("安装位置", _larpRoot ?? "（未安装）"));
-            _rows.Add(Row.Info("对齐方式", "直接取 Releases 里最新的一条"));
-            _rows.Add(Row.Line());
-
-            _rows.Add(Row.Line());
-            _rows.Add(Row.Item("安装 / 更新当前线路", "", "track-install"));
-            string trainerTag = TrainerTagForUi();
-            _rows.Add(Row.Item("安装 / 更新 WorldSmith 修改器",
-                trainerTag.Length > 0 ? trainerTag : "未安装", "trainer-install"));
-            _rows.Add(Row.Item("检查 / 修复修改器", "验证 DLL 是否完整", "trainer-check"));
-            _rows.Add(Row.Item("打开项目 Releases 页", "浏览器", "track-page"));
-            _rows.Add(Row.Hint("↑↓ 选择   Enter 执行   Esc 返回"));
-
-            _status = _updateBusy ? (_updateNote.Length > 0 ? _updateNote : "进行中…") : "";
-            _statusTone = _updateBusy ? Ui.Later : Ui.Dim;
-        }
 
         /// <summary>装一条线路：测速 → 读该仓库 release → 从真实文件列表选包 → 下载 → 解压到自己的目录。</summary>
-        void InstallTrack(TrackInfo track, bool switchAfter)
-        {
-            if (_updateBusy) return;
-            if (_gameDir == null) { ShowMessage("安装线路", "还没设置游戏目录。"); return; }
-
-            _updateBusy = true;
-            _updateNote = "正在安装 " + track.Name + "…";
-            Rebuild();
-
-            string baseDir = InstallBase();
-            if (baseDir == null) { _updateBusy = false; ShowMessage("安装线路", "找不到安装位置。"); return; }
-            int vram = _gpu == null ? 0 : _gpu.MemoryMb;
-
-            var worker = new System.Threading.Thread(delegate()
-            {
-                string result;
-                try
-                {
-                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
-                    if (best == null) throw new InvalidOperationException("所有下载源都不可达");
-
-                    List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
-                    UpstreamRelease newest = Updater.NewestByFeed(releases);
-                    if (newest == null) throw new InvalidOperationException("没有找到可用的发行版");
-
-                    List<string> names = Updater.FetchAssetNames(best, track.Repo, newest.Tag, 20000);
-                    string asset = Tracks.PickFor(track, names, vram, false);
-                    if (asset == null) throw new InvalidOperationException("文件列表里没有可用的 zip");
-
-                    newest.AssetName = asset;
-                    int status = Updater.HeadStatus(best, newest.UpdateUrl, 30000);
-                    if (status != 200) throw new InvalidOperationException("下载地址不可用（HTTP " + status + "）");
-
-                    string zip = Path.Combine(Path.GetTempPath(), asset);
-                    int lastPercent = -1;
-                    Updater.Download(best, newest.UpdateUrl, zip, 600000, delegate(long done, long total)
-                    {
-                        if (total <= 0) return;
-                        int percent = (int)(done * 100 / total);
-                        if (percent == lastPercent) return;
-                        lastPercent = percent;
-                        BeginInvoke(new Action(delegate()
-                        {
-                            _updateNote = "正在下载 " + percent + "%";
-                            if (_page == Page.Tracks) Rebuild();
-                        }));
-                    });
-
-                    string root = TrackRoot(track);
-                    Directory.CreateDirectory(root);
-                    int count = Updater.ExtractAll(zip, root);
-                    try { File.Delete(zip); } catch { }
-
-                    result = "已安装 " + track.Name + "\n" + count + " 个文件 → " + root;
-                }
-                catch (Exception ex)
-                {
-                    result = "安装失败：" + ex.Message;
-                }
-
-                BeginInvoke(new Action(delegate()
-                {
-                    _updateBusy = false;
-                    _updateNote = "安装结束";
-                    if (switchAfter)
-                    {
-                        _trackId = track.Id;
-                        Paths.WriteConfig("track", track.Id);
-                    }
-                    ApplyTrackRoot();
-                    if (_larpRoot != null) Paths.SaveLarpRoot(_larpRoot);
-                    Rebuild();
-                    ShowResult("安装线路", result);
-                }));
-            });
-            worker.IsBackground = true;
-            worker.Start();
-        }
 
         /// <summary>修改器：worldsmith.dll 放进当前线路的 mods\。</summary>
         /// <summary>记录在 mods\worldsmith.tag 里的已装版本（DLL 本身没有版本资源）。</summary>
@@ -1621,184 +1521,8 @@ namespace LarpZhLauncher
 
         /// <summary>修改器：worldsmith.dll 一次装进**所有已安装线路**的 mods\（三条线的加载器都认）。</summary>
         /// <summary>本地检查：每条已装线路的 worldsmith.dll 是否存在、是不是完整 PE。</summary>
-        void CheckTrainer()
-        {
-            string baseDir = InstallBase();
-            if (baseDir == null) { ShowMessage("检查修改器", "找不到安装位置。"); return; }
 
-            var lines = new List<string>();
-            int bad = 0;
-            foreach (TrackInfo track in Tracks.All)
-            {
-                string root = TrackRoot(track);
-                if (root == null || !Paths.IsLarpRoot(root)) continue;
 
-                string dll = Path.Combine(root, "mods", "worldsmith.dll");
-                if (!File.Exists(dll))
-                {
-                    lines.Add("· " + track.Name + "：没装");
-                    bad++;
-                    continue;
-                }
-
-                long size = new FileInfo(dll).Length;
-                try
-                {
-                    Updater.VerifyPe(dll);
-                    lines.Add("· " + track.Name + "：正常（" + (size / 1024) + " KB）");
-                }
-                catch (Exception ex)
-                {
-                    lines.Add("· " + track.Name + "：文件坏了 —— " + ex.Message);
-                    bad++;
-                }
-            }
-
-            string head = bad == 0
-                ? "都正常，进游戏按 F8 就有菜单。\n\n"
-                : "有 " + bad + " 条线路需要重装：点「安装 / 更新 WorldSmith 修改器」。\n\n";
-            ShowResult("检查修改器", head + string.Join("\n", lines.ToArray()));
-        }
-
-        void InstallTrainer()
-        {
-            if (_updateBusy) return;
-            if (_larpRoot == null) { ShowMessage("安装修改器", "还没有可用的运行时目录。"); return; }
-
-            _updateBusy = true;
-            _updateNote = "正在安装 WorldSmith…";
-            Rebuild();
-
-            string baseDir = InstallBase();
-            var worker = new System.Threading.Thread(delegate()
-            {
-                string result;
-                try
-                {
-                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
-                    if (best == null) throw new InvalidOperationException("所有下载源都不可达");
-
-                    const string repo = "worldsmithh/WorldSmithTrainerVI";
-                    List<UpstreamRelease> releases = Updater.FetchReleases(repo, best, 20000);
-                    UpstreamRelease newest = Updater.NewestByFeed(releases);
-                    if (newest == null) throw new InvalidOperationException("没有找到发行版");
-
-                    List<string> names = Updater.FetchAssetNames(best, repo, newest.Tag, 20000);
-                    // 优先 worldsmith.dll 本身；同包里还有 winmm.dll（CNF 注入用），别拿错
-                    string dll = null;
-                    foreach (string name in names)
-                        if (string.Equals(name, "worldsmith.dll", StringComparison.OrdinalIgnoreCase)) { dll = name; break; }
-                    if (dll == null)
-                        foreach (string name in names)
-                            if (name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-                                && !name.Equals("winmm.dll", StringComparison.OrdinalIgnoreCase)) { dll = name; break; }
-                    if (dll == null)
-                        foreach (string name in names)
-                            if (name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) { dll = name; break; }
-                    if (dll == null) throw new InvalidOperationException("文件列表里没有 worldsmith.dll");
-
-                    newest.AssetName = dll;
-
-                    // 已经装好同版本就不重复下载
-                    var need = new List<TrackInfo>();
-                    foreach (TrackInfo track in Tracks.All)
-                    {
-                        string trackRoot = TrackRoot(track);
-                        if (trackRoot == null || !Paths.IsLarpRoot(trackRoot)) continue;
-                        string installedTag = ReadTrainerTag(trackRoot);
-                        string dllPath = Path.Combine(trackRoot, "mods", "worldsmith.dll");
-                        bool ok = File.Exists(dllPath);
-                        if (ok) { try { Updater.VerifyPe(dllPath); } catch { ok = false; } }
-                        if (!ok || !string.Equals(installedTag, newest.Tag, StringComparison.OrdinalIgnoreCase))
-                            need.Add(track);
-                    }
-
-                    if (need.Count == 0)
-                    {
-                        result = "已是最新：" + newest.Tag + "\n\n不需要重新下载。";
-                        BeginInvoke(new Action(delegate()
-                        {
-                            _updateBusy = false;
-                            _updateNote = "已是最新";
-                            Rebuild();
-                            ShowResult("WorldSmith 修改器", result);
-                        }));
-                        return;
-                    }
-
-                    string temp = Path.Combine(Path.GetTempPath(), dll);
-                    Updater.Download(best, newest.UpdateUrl, temp, 300000, null);
-                    Updater.VerifyPe(temp);
-                    long size = new FileInfo(temp).Length;
-
-                    var lines = new List<string>();
-                    int count = 0;
-                    foreach (TrackInfo track in Tracks.All)
-                    {
-                        string root = TrackRoot(track);
-                        if (root == null || !Paths.IsLarpRoot(root)) continue;
-                        string mods = Path.Combine(root, "mods");
-                        Directory.CreateDirectory(mods);
-                        File.Copy(temp, Path.Combine(mods, "worldsmith.dll"), true);
-                        File.WriteAllText(Path.Combine(mods, "worldsmith.tag"), newest.Tag, new UTF8Encoding(false));
-                        lines.Add("· " + track.Name + "  " + newest.Tag);
-                        count++;
-                    }
-                    try { File.Delete(temp); } catch { }
-
-                    if (count == 0) throw new InvalidOperationException("一条线路都没装，先在「显卡与线路」里装一条");
-
-                    result = "已安装 " + dll + "（" + size + " 字节，PE 校验通过）\n"
-                        + "装进了 " + count + " 条线路：\n" + string.Join("\n", lines.ToArray())
-                        + "\n\n进游戏按 F8 打开菜单（手柄 RB + 十字键左）。";
-                }
-                catch (Exception ex)
-                {
-                    result = "安装失败：" + ex.Message;
-                }
-
-                BeginInvoke(new Action(delegate()
-                {
-                    _updateBusy = false;
-                    _updateNote = "安装结束";
-                    Rebuild();
-                    ShowResult("WorldSmith 修改器", result);
-                }));
-            });
-            worker.IsBackground = true;
-            worker.Start();
-        }
-
-        void BuildUpdatePage()
-        {
-            _rows.Add(Row.Title("更新"));
-
-            foreach (TrackInfo track in Tracks.All)
-            {
-                string version;
-                if (track.Id == "trainer")
-                {
-                    version = ReadTrainerTag(_larpRoot);
-                    if (version.Length == 0) version = "未安装";
-                }
-                else
-                {
-                    version = TrackVersion(track);
-                    if (version.Length == 0) version = "未安装";
-                }
-                _rows.Add(Row.Item(track.Name, version, "up:" + track.Id));
-            }
-
-            _rows.Add(Row.Line());
-            _rows.Add(Row.Item("全部更新", "四条依次拉最新覆盖", "up-all"));
-            _rows.Add(Row.Info("状态", _updateNote));
-            _rows.Add(Row.Info("启动器", "v" + AppInfo.Version));
-            _rows.Add(Row.Hint("↑↓ 选择   Enter 执行   Esc 返回"));
-
-            _status = _updateBusy ? "进行中…" : "";
-            _statusTone = _updateBusy ? Ui.Later : Ui.Dim;
-        }
 
         /// <summary>把 zip 解到目录；如果压缩包里带一层外壳（Larp/bin/larp.exe），把外壳去掉。</summary>
         static int ExtractSmart(string zipPath, string targetDir)
@@ -1883,214 +1607,11 @@ namespace LarpZhLauncher
             return track.Name + " " + newest.Tag + " → " + count + " 个文件 → " + target;
         }
 
-        void RunUpdate(TrackInfo track)
-        {
-            _updateBusy = true;
-            _updateNote = "正在更新 " + track.Name + "…";
-            Rebuild();
 
-            var worker = new System.Threading.Thread(delegate()
-            {
-                string result;
-                try { result = "已更新 " + UpdateOne(track); }
-                catch (Exception ex) { result = "更新失败：" + ex.Message; }
-
-                BeginInvoke(new Action(delegate()
-                {
-                    _updateBusy = false;
-                    _updateNote = result.Replace("已更新 ", "");
-                    Rebuild();
-                    ShowResult("更新 " + track.Name, result);
-                }));
-            });
-            worker.IsBackground = true;
-            worker.Start();
-        }
-
-        void RunUpdateAll()
-        {
-            if (_updateBusy) return;
-            _updateBusy = true;
-            _updateNote = "正在全部更新…";
-            Rebuild();
-
-            var worker = new System.Threading.Thread(delegate()
-            {
-                var report = new List<string>();
-                foreach (TrackInfo track in Tracks.All)
-                {
-                    BeginInvoke(new Action(delegate()
-                    {
-                        _updateNote = "正在更新 " + track.Name + "…";
-                        if (_page == Page.Update) Rebuild();
-                    }));
-                    try { report.Add(UpdateOne(track)); }
-                    catch (Exception ex) { report.Add(track.Name + " 失败：" + ex.Message); }
-                }
-
-                BeginInvoke(new Action(delegate()
-                {
-                    _updateBusy = false;
-                    _updateNote = "全部更新完成";
-                    Rebuild();
-                    ShowResult("全部更新", string.Join("\\n", report.ToArray()));
-                }));
-            });
-            worker.IsBackground = true;
-            worker.Start();
-        }
 
         /// <summary>测速 + 拉 atom + 比对版本，全在后台线程，完成后回主线程刷新。</summary>
-        void StartUpdateCheck()
-        {
-            // 允许新的一次检查顶掉旧的：用代次号判断谁的结果有效
-            int generation = ++_checkGen;
-            string trackId = string.IsNullOrEmpty(_checkTrackId) ? _trackId : _checkTrackId;
-            _checkTrackId = trackId;
-
-            _updateBusy = true;
-            _updateNote = "正在测速 + 读取发行版…";
-            _latest = null;
-            _latestFor = null;
-            _bestEndpoint = null;
-            Rebuild();
-
-            TrackInfo track = Tracks.ById(trackId);
-            string baseDir = InstallBase();
-            string root = TrackRoot(track);
-            string repo = track.Repo;
-
-            var worker = new System.Threading.Thread(delegate()
-            {
-                Endpoint best = null;
-                UpstreamRelease latest = null;
-                string note;
-                try
-                {
-                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-                    best = Updater.SpeedTest(endpoints, 8000);
-                    if (best == null)
-                    {
-                        note = "所有下载源都不可达，可稍后重试";
-                    }
-                    else
-                    {
-                        string channel;
-                        string current = Updater.CurrentVersion(root, out channel);
-                        bool linux = channel.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0;
-                        List<UpstreamRelease> releases = Updater.FetchReleases(repo, best, 20000);
-                        latest = Updater.NewestFor(Updater.Newest(releases), releases, linux);
-
-                        if (latest == null) note = "没有拿到发行版列表";
-                        else if (track.Id != "official") note = "最新版：" + latest.Tag + "（可直接更新/重装）";
-                        else if (current.Length == 0) note = "最新版：" + latest.Tag;
-                        else if (Updater.CompareVersion(latest.Version, current) > 0)
-                            note = "有更新：可升到 " + latest.Tag;
-                        else note = "已是最新（" + latest.Tag + "）";
-                    }
-                }
-                catch (Exception ex) { note = "检查失败：" + ex.Message; }
-
-                BeginInvoke(new Action(delegate()
-                {
-                    if (generation != _checkGen) return;   // 已经有更新的一次检查，丢掉这次结果
-                    _updateBusy = false;
-                    _bestEndpoint = best;
-                    _latest = latest;
-                    _latestFor = trackId;
-                    _updateNote = note;
-                    Rebuild();
-                }));
-            });
-            worker.IsBackground = true;
-            worker.Start();
-        }
 
         /// <summary>下载 UPDATE 包并覆盖（不碰 cache/data/zh-cn）。</summary>
-        void ApplyUpdate()
-        {
-            if (_updateBusy) return;
-            if (_latest == null) { ShowMessage("更新", "先点一次「检查所选线路」。"); return; }
-
-            if (_latestFor == null) { ShowMessage("更新", "先点一次「检查所选线路」。"); return; }
-
-            TrackInfo track = Tracks.ById(_latestFor);
-            string baseDir = InstallBase();
-            string root = TrackRoot(track);
-            if (root == null) { ShowMessage("更新", "找不到安装位置。"); return; }
-
-            string channel;
-            string current = Updater.CurrentVersion(root, out channel);
-            if (track.Id == "official" && current.Length > 0
-                && Updater.CompareVersion(_latest.Version, current) <= 0)
-            {
-                ShowMessage("更新", track.Name + " 已经是 " + current + "，不需要更新。");
-                return;
-            }
-            if (Process.GetProcessesByName("larp").Length > 0
-                || Process.GetProcessesByName("game_scarlett_master").Length > 0)
-            {
-                ShowMessage("更新", "游戏正在运行。\n先退出游戏再更新，否则文件占用会写不进去。");
-                return;
-            }
-
-            _updateBusy = true;
-            _updateNote = "正在下载…";
-            Rebuild();
-
-            Endpoint endpoint = _bestEndpoint;
-            UpstreamRelease target = _latest;
-            bool official = track.Id == "official";
-
-            var worker = new System.Threading.Thread(delegate()
-            {
-                string result;
-                int lastPercent = -1;
-                try
-                {
-                    Updater.ResolveUpdateAsset(endpoint, target, target.Amd, target.Linux, 20000);
-                    if (target.AssetName == null) throw new InvalidOperationException("取不到更新包文件名");
-
-                    int status = Updater.HeadStatus(endpoint, target.UpdateUrl, 30000);
-                    if (status != 200) throw new InvalidOperationException("下载地址不可用（HTTP " + status + "）");
-
-                    string file = Path.Combine(root, "update", target.AssetName);
-                    Updater.Download(endpoint, target.UpdateUrl, file, 600000, delegate(long done, long total)
-                    {
-                        if (total <= 0) return;
-                        int percent = (int)(done * 100 / total);
-                        if (percent == lastPercent) return;
-                        lastPercent = percent;
-                        BeginInvoke(new Action(delegate()
-                        {
-                            _updateNote = "正在下载 " + percent + "%";
-                            if (_page == Page.Update) Rebuild();
-                        }));
-                    });
-
-                    result = "已下载 " + Math.Round(new FileInfo(file).Length / 1048576.0, 1) + " MB\n";
-                    if (official) result += Updater.ApplyZip(file, root);
-                    else result += "已更新 " + Updater.ExtractAll(file, root) + " 个文件。";
-
-                    try { File.Delete(file); } catch { }
-
-                    string afterChannel;
-                    result += "\n\n当前版本：" + Updater.CurrentVersion(root, out afterChannel);
-                }
-                catch (Exception ex) { result = "更新失败：" + ex.Message; }
-
-                BeginInvoke(new Action(delegate()
-                {
-                    _updateBusy = false;
-                    _updateNote = "更新结束";
-                    _latest = null;
-                    Rebuild();
-                    ShowResult("更新 " + track.Name, result);
-                }));
-            });
-            worker.IsBackground = true;
-            worker.Start();
-        }
 
         void StartApplyUpdate()
         {
@@ -2127,7 +1648,7 @@ namespace LarpZhLauncher
                         BeginInvoke(new Action(delegate()
                         {
                             _updateNote = "正在下载 " + percent + "%";
-                            if (_page == Page.Update) Rebuild();
+                            Rebuild();
                         }));
                     });
 
@@ -2509,27 +2030,10 @@ namespace LarpZhLauncher
                 return;
             }
 
-            // 更新页：更新某一条上游
-            if (action.StartsWith("up:", StringComparison.OrdinalIgnoreCase))
-            {
-                RunUpdate(Tracks.ById(action.Substring("up:".Length)));
-                return;
-            }
-
-            // 版本页：选中要检查/更新的线路
-            if (action.StartsWith("check:", StringComparison.OrdinalIgnoreCase))
-            {
-                _checkTrackId = action.Substring("check:".Length);
-                _latest = null;
-                Rebuild();
-                StartUpdateCheck();
-                return;
-            }
-
             // 启动行：直接按那条线路启动
             if (action.StartsWith("launch:", StringComparison.OrdinalIgnoreCase))
             {
-                LaunchTrack(action.Substring("launch:".Length));
+                LaunchAnyway(action.Substring("launch:".Length));
                 return;
             }
 
@@ -2537,23 +2041,6 @@ namespace LarpZhLauncher
             {
                 _seriesS = !_seriesS;
                 Rebuild();
-                return;
-            }
-
-            // 线路行：已安装就切过去，没装就问一句然后开始装
-            if (action.StartsWith("track:", StringComparison.OrdinalIgnoreCase))
-            {
-                TrackInfo track = Tracks.ById(action.Substring("track:".Length));
-                if (TrackInstalled(track))
-                {
-                    SwitchTrack(track);
-                }
-                else
-                {
-                    _trackId = track.Id;
-                    Paths.WriteConfig("track", track.Id);
-                    InstallTrack(track, true);
-                }
                 return;
             }
 
@@ -2580,22 +2067,7 @@ namespace LarpZhLauncher
                 case "defender": ShowDefenderDialog(); break;
                 case "log": _page = Page.Log; Rebuild(); break;
                 case "export": ExportLog(); break;
-                case "update":
-                    _page = Page.Update;
-                    _updateNote = "选一条按 Enter 就更新";
-                    Rebuild();
-                    break;
-                case "tracks": _page = Page.Tracks; Rebuild(); break;
-                case "track-install": InstallTrack(CurrentTrack, true); break;
-                case "trainer-install": InstallTrainer(); break;
-                case "trainer-check": CheckTrainer(); break;
-                case "track-page": Shell(CurrentTrack.PageUrl); break;
-                case "up-all": RunUpdateAll(); break;
-                case "update-channel": StartUpdateCheck(); break;
-                case "update-apply": ApplyUpdate(); break;
-                case "update-page":
-                    Shell("https://github.com/" + Tracks.ById(_checkTrackId).Repo + "/releases");
-                    break;
+                case "trainer": TrainerCommand(); break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
                 case "about": _page = Page.About; Rebuild(); break;
             }
@@ -2736,6 +2208,23 @@ namespace LarpZhLauncher
                     _dialog = null;
                     StartApplyUpdate();
                 }
+                return;
+            }
+
+            if (code == "trainer-yes") { RunTrainerInstall("正在安装修改器…"); return; }
+            if (code == "updates-skip")
+            {
+                string pending = _pendingLaunchTrack;
+                _dialog = null;
+                Rebuild();
+                if (pending != null) LaunchTrack(pending);
+                return;
+            }
+            if (code == "updates-all")
+            {
+                string pending = _pendingLaunchTrack;
+                _dialog = null;
+                UpdateAllThenLaunch(pending);
                 return;
             }
 
@@ -2997,7 +2486,235 @@ namespace LarpZhLauncher
         // ------------------------------------------------------------ 动作
 
 
+        /// <summary>启动前静默检查四条上游；有更新就弹窗问，没有就直接启动。</summary>
+        void LaunchAnyway(string trackId)
+        {
+            _pendingLaunchTrack = trackId;
+            if (_updateBusy) return;
+            _updateBusy = true;
+            _updateNote = "正在检查上游更新…";
+            Rebuild();
+
+            var worker = new System.Threading.Thread(delegate()
+            {
+                var outdated = new List<string>();
+                string error = null;
+                try
+                {
+                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
+                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                    if (best == null) error = "所有下载源都不可达";
+                    else
+                    {
+                        foreach (TrackInfo track in Tracks.All)
+                        {
+                            try
+                            {
+                                List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
+                                UpstreamRelease newest = Updater.Newest(releases);
+                                if (newest == null) continue;
+                                if (!HasTag(track, newest.Tag)) outdated.Add(track.Id);
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch (Exception ex) { error = ex.Message; }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    if (outdated.Count == 0)
+                    {
+                        _updateNote = error == null ? "已是最新" : error;
+                        LaunchTrack(trackId);
+                        return;
+                    }
+
+                    var dialog = new DialogPage();
+                    dialog.Mode = "updates";
+                    dialog.Title = "上游有新版本";
+                    foreach (string id in outdated)
+                    {
+                        TrackInfo track = Tracks.ById(id);
+                        dialog.Body.Add(track.Name + "  " + LatestTagOf(id) + "（当前 " + InstalledTagOf(track) + "）");
+                    }
+                    OpenDialog(dialog);
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        string _latestTagCache;
+
+        /// <summary>该线路是否已经是这个 tag（BUILD.txt 里出现这个版本串，或 tag 文件相同）。</summary>
+        bool HasTag(TrackInfo track, string tag)
+        {
+            if (track == null || string.IsNullOrEmpty(tag)) return true;
+            if (track.Id == "trainer")
+                return string.Equals(ReadTrainerTag(_larpRoot), tag, StringComparison.OrdinalIgnoreCase);
+
+            string root = TrackRoot(track);
+            if (root == null || !Paths.IsLarpRoot(root)) return false;
+            try
+            {
+                string build = Path.Combine(root, "BUILD.txt");
+                if (!File.Exists(build)) return false;
+                return File.ReadAllText(build, Encoding.UTF8).IndexOf(tag, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch { return false; }
+        }
+
+        string InstalledTagOf(TrackInfo track)
+        {
+            if (track == null) return "";
+            if (track.Id == "trainer")
+            {
+                string tag = ReadTrainerTag(_larpRoot);
+                return tag.Length > 0 ? tag : "未安装";
+            }
+            string version;
+            string channel;
+            version = TrackVersion(track);
+            return version.Length > 0 ? version : "未安装";
+        }
+
+        string LatestTagOf(string trackId)
+        {
+            try
+            {
+                List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
+                Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                if (best == null) return "?";
+                List<UpstreamRelease> releases = Updater.FetchReleases(Tracks.ById(trackId).Repo, best, 20000);
+                UpstreamRelease newest = Updater.Newest(releases);
+                return newest == null ? "?" : newest.Tag;
+            }
+            catch { return "?"; }
+        }
+
+        /// <summary>主界面上的“安装 / 更新修改器”：没装就装，有新版本先问。</summary>
+        void TrainerCommand()
+        {
+            if (_updateBusy) return;
+            _updateBusy = true;
+            _updateNote = "正在检查修改器…";
+            Rebuild();
+
+            TrackInfo trainer = Tracks.ById("trainer");
+            var worker = new System.Threading.Thread(delegate()
+            {
+                string installed = ReadTrainerTag(_larpRoot);
+                string latest = "?";
+                try
+                {
+                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
+                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                    if (best == null) throw new InvalidOperationException("所有下载源都不可达");
+                    List<UpstreamRelease> releases = Updater.FetchReleases(trainer.Repo, best, 20000);
+                    UpstreamRelease newest = Updater.Newest(releases);
+                    if (newest == null) throw new InvalidOperationException("没有拿到发行版");
+                    latest = newest.Tag;
+                }
+                catch (Exception ex)
+                {
+                    BeginInvoke(new Action(delegate()
+                    {
+                        _updateBusy = false;
+                        _updateNote = "检查失败";
+                        Rebuild();
+                        ShowResult("修改器", "检查失败：" + ex.Message);
+                    }));
+                    return;
+                }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    if (installed.Length == 0)
+                    {
+                        RunTrainerInstall("修改器未安装，正在安装 " + latest + "…");
+                    }
+                    else if (string.Equals(installed, latest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _updateNote = "修改器已是最新";
+                        Rebuild();
+                        ShowResult("修改器", "已是最新：" + installed);
+                    }
+                    else
+                    {
+                        var dialog = new DialogPage();
+                        dialog.Mode = "trainer";
+                        dialog.Title = "修改器有新版本";
+                        dialog.Body.Add("当前 " + installed + "，最新 " + latest + "。");
+                        dialog.Body.Add("现在更新吗？");
+
+                        OpenDialog(dialog);
+                    }
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        /// <summary>把四条上游都更新一遍，然后启动。</summary>
+        void UpdateAllThenLaunch(string trackId)
+        {
+            _updateBusy = true;
+            _updateNote = "正在更新上游…";
+            Rebuild();
+
+            var worker = new System.Threading.Thread(delegate()
+            {
+                var report = new List<string>();
+                foreach (TrackInfo track in Tracks.All)
+                {
+                    try { report.Add(UpdateOne(track)); }
+                    catch (Exception ex) { report.Add(track.Name + " 失败：" + ex.Message); }
+                }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    _updateNote = "更新完成";
+                    Rebuild();
+                    if (trackId != null) LaunchTrack(trackId);
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        void RunTrainerInstall(string note)
+        {
+            _updateBusy = true;
+            _updateNote = note;
+            _dialog = null;
+            Rebuild();
+
+            TrackInfo trainer = Tracks.ById("trainer");
+            var worker = new System.Threading.Thread(delegate()
+            {
+                string result;
+                try { result = "已更新\n" + UpdateOne(trainer); }
+                catch (Exception ex) { result = "更新失败：" + ex.Message; }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    _updateNote = result.Replace("已更新\n", "");
+                    Rebuild();
+                    ShowResult("修改器", result);
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
         /// <summary>按指定线路启动（会先把该线路设为当前，日志/设置跟着走）。</summary>
+        string _pendingLaunchTrack;
+
         void LaunchTrack(string trackId)
         {
             TrackInfo track = Tracks.ById(trackId);

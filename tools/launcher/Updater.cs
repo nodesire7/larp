@@ -511,7 +511,7 @@ namespace LarpZhLauncher
             //   DelusionFix v1.5.2
             Match match = Regex.Match(text, @"(?:LarpCity|LARP|larp|DelusionFix)[^\r\n]*?(\bv[\w][\w.\-]*)",
                 RegexOptions.IgnoreCase);
-            if (!match.Success) match = Regex.Match(text, @"\btag\s+(\bv[\w][\w.\-]*)", RegexOptions.IgnoreCase);
+            if (!match.Success) match = Regex.Match(text, @"\btag\s+(v?[\w][\w.\-]*)", RegexOptions.IgnoreCase);
             if (!match.Success) match = Regex.Match(text, @"(\bv\d[\w.\-]*)");
             if (!match.Success) return "";
 
