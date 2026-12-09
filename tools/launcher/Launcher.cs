@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.1.0")]
-[assembly: AssemblyFileVersion("2.2.1.0")]
+[assembly: AssemblyVersion("2.2.2.0")]
+[assembly: AssemblyFileVersion("2.2.2.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.1";
+        public const string Version = "2.2.2";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1140,7 +1140,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Item("运行日志", _process == null ? "" : "运行中", "log"));
             _rows.Add(Row.Item("导出运行日志", "写入 logs 目录", "export"));
             TrackInfo trainerTrack = Tracks.ById("trainer");
-            AddTitleRow(trainerTrack.Project, TitleOf(trainerTrack), "trainer");
+            AddTitleRow(trainerTrack.Project + " [修改器]", TitleOf(trainerTrack), "trainer");
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
 
@@ -1168,6 +1168,8 @@ namespace LarpZhLauncher
                     return "NVIDIA 驱动默认只给已编译着色器 512 MiB，过场后常报 0x887A0005。这里改成 1024 或 2048 MiB。";
                 case "defender":
                     return "把 cache 里的 pipelines 加进 Defender 排除项：首次编译写 7.5 万个小文件，排除后明显更快。";
+                case "trainer":
+                    return "[修改器] WorldSmith：装进每条已装线路的 mods 目录，进游戏按 F8（手柄 RB + 十字键左）打开；修改器自己有新版时会先问你要不要更新。";
                 case "log":
                     return "查看 larp.exe 的实时输出；游戏退出后这里会给出退出码的中文解释。";
                 case "docs":
