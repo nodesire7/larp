@@ -3530,7 +3530,7 @@ namespace LarpZhLauncher
             report.AppendLine("current=" + (current.Length > 0 ? current : "(unknown)") + " [" + channel + "]");
 
             Endpoint best = Updater.BestRoute();
-            foreach (Endpoint endpoint in endpoints)
+            foreach (Endpoint endpoint in Updater.Routes())
             {
                 report.AppendLine("  " + endpoint.Name.PadRight(20) + " " +
                     (endpoint.Ok ? endpoint.ElapsedMs + " ms" : "失败: " + endpoint.Error));
