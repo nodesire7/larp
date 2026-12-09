@@ -325,10 +325,9 @@ namespace LarpZhLauncher
             var names = new List<string>();
             string path = "https://github.com/" + repo + "/releases/expanded_assets/" + tag;
 
-            // 代理通常只转发 /releases/download/ 这类二进制路径，对 expanded_assets 这种 HTML 会 404，
-            // 所以先试官方，再试代理。
+            // 先用测速选出的源，不行再退回官方（代理对 expanded_assets 有时会 404）
             string html = null;
-            foreach (string url in new string[] { path, endpoint.Prefix + path })
+            foreach (string url in new string[] { endpoint.Prefix + path, path })
             {
                 try
                 {
@@ -420,6 +419,24 @@ namespace LarpZhLauncher
             chosen = best;
             // 胜出者必须比其它候选明确更高分，否则交给用户选
             return bestScore > 0 && ties == 1;
+        }
+
+        /// <summary>release 页面上挂着的那次提交（例如 f2d29fea48a9...），用来判断本地是否已经是这一版。</summary>
+        public static string ReleaseCommit(Endpoint endpoint, string repo, string tag, int timeoutMs)
+        {
+            if (string.IsNullOrEmpty(repo) || string.IsNullOrEmpty(tag)) return "";
+            string path = "https://github.com/" + repo + "/releases/tag/" + tag;
+            foreach (string url in new string[] { endpoint.Prefix + path, path })
+            {
+                try
+                {
+                    string html = GetText(url, timeoutMs);
+                    Match match = Regex.Match(html, "(?:commit|commits)/([0-9a-f]{7,40})", RegexOptions.IgnoreCase);
+                    if (match.Success) return match.Groups[1].Value.ToLowerInvariant();
+                }
+                catch { }
+            }
+            return "";
         }
 
         /// <summary>HEAD 一下，确认这个地址真能下载（用来在更新前发现 404）。</summary>

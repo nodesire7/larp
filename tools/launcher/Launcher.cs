@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.5.0")]
-[assembly: AssemblyFileVersion("2.2.5.0")]
+[assembly: AssemblyVersion("2.2.6.0")]
+[assembly: AssemblyFileVersion("2.2.6.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.5";
+        public const string Version = "2.2.6";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1473,7 +1473,8 @@ namespace LarpZhLauncher
         string TrackRoot(TrackInfo track)
         {
             if (track == null) return null;
-            if (track.Id == "nvidia" && _larpRoot != null && Paths.IsLarpRoot(_larpRoot)) return _larpRoot;
+            // 只有当前正在用的线路就是官方线时才用 _larpRoot；否则会写进别人家的目录
+            if (track.Id == _trackId && _larpRoot != null && Paths.IsLarpRoot(_larpRoot)) return _larpRoot;
 
             string baseDir = InstallBase();
             if (baseDir == null) return null;
@@ -1600,6 +1601,7 @@ namespace LarpZhLauncher
             UpstreamRelease newest = Updater.Newest(releases);
             if (newest == null) throw new InvalidOperationException("没有拿到发行版");
             CurrentUpstreamTag = newest.Tag;
+            CurrentUpstreamCommit = Updater.ReleaseCommit(best, track.Repo, newest.Tag, 20000);
 
             List<string> names = Updater.FetchAssetNames(best, track.Repo, newest.Tag, 20000);
             string asset = Tracks.PickFor(track, names, _gpu == null ? 0 : _gpu.MemoryMb, false);
@@ -2560,13 +2562,28 @@ namespace LarpZhLauncher
                     Endpoint best = Updater.SpeedTest(endpoints, 8000);
                     if (best != null)
                     {
-                        BeginInvoke(new Action(delegate() { ShowProgress("检查更新", "正在读取 " + project + " 的上游版本…"); }));
+                        string sourceName = best.Name + "  " + best.ElapsedMs + " ms";
+                        BeginInvoke(new Action(delegate() { ShowProgress("检查更新", "下载源：" + sourceName, "正在读取 " + project + " 的上游版本…"); }));
                         List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
                         UpstreamRelease newest = Updater.Newest(releases);
-                        newer = newest != null
-                            && !string.Equals(SeenTag(track.Repo), newest.Tag, StringComparison.OrdinalIgnoreCase)
-                            && !HasTag(track, newest.Tag);
-                        if (newer) RememberTag(track.Repo, newest.Tag);
+                        if (newest != null)
+                        {
+                            string commit = Updater.ReleaseCommit(best, track.Repo, newest.Tag, 20000);
+                            if (commit.Length > 0)
+                            {
+                                string shortCommit = commit.Length > 7 ? commit.Substring(0, 7) : commit;
+                                newer = !string.Equals(SeenTag(track.Repo), shortCommit, StringComparison.OrdinalIgnoreCase)
+                                    && !InstalledHasCommit(track, shortCommit);
+                                if (newer) RememberTag(track.Repo, shortCommit);
+                            }
+                            else
+                            {
+                                // 拿不到 commit 就退回比版本串
+                                newer = !string.Equals(SeenTag(track.Repo), newest.Tag, StringComparison.OrdinalIgnoreCase)
+                                    && !HasTag(track, newest.Tag);
+                                if (newer) RememberTag(track.Repo, newest.Tag);
+                            }
+                        }
                     }
                 }
                 catch { }
@@ -2596,6 +2613,24 @@ namespace LarpZhLauncher
         string _latestTagCache;
 
         /// <summary>该线路是否已经是这个 tag（BUILD.txt 里出现这个版本串，或 tag 文件相同）。</summary>
+        /// <summary>本地运行时 BUILD.txt 里是否写着这个 commit（说明已经是这一版）。</summary>
+        bool InstalledHasCommit(TrackInfo track, string commit)
+        {
+            if (track == null || string.IsNullOrEmpty(commit)) return false;
+            if (track.Id == "trainer")
+                return string.Equals(SeenTag(track.Repo), commit, StringComparison.OrdinalIgnoreCase);
+
+            string root = TrackRoot(track);
+            if (root == null || !Paths.IsLarpRoot(root)) return false;
+            try
+            {
+                string build = Path.Combine(root, "BUILD.txt");
+                if (!File.Exists(build)) return false;
+                return File.ReadAllText(build, Encoding.UTF8).IndexOf(commit, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch { return false; }
+        }
+
         bool HasTag(TrackInfo track, string tag)
         {
             if (track == null || string.IsNullOrEmpty(tag)) return true;
@@ -2729,7 +2764,8 @@ namespace LarpZhLauncher
                             ShowProgress("正在更新", "正在更新 " + project + "…  " + percent + "%");
                         }));
                     });
-                    RememberTag(track.Repo, CurrentUpstreamTag);
+                    RememberTag(track.Repo, CurrentUpstreamCommit.Length > 7 ? CurrentUpstreamCommit.Substring(0, 7)
+                        : (CurrentUpstreamCommit.Length > 0 ? CurrentUpstreamCommit : CurrentUpstreamTag));
                     BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "✓ " + result); }));
                 }
                 catch (Exception ex)
@@ -2794,6 +2830,7 @@ namespace LarpZhLauncher
         /// <summary>按指定线路启动（会先把该线路设为当前，日志/设置跟着走）。</summary>
         string _pendingLaunchTrack;
         string CurrentUpstreamTag = "";
+        string CurrentUpstreamCommit = "";
         readonly Dictionary<string, string> _titles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         readonly Dictionary<string, string> _seenTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

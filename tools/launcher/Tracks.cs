@@ -273,7 +273,14 @@ namespace LarpZhLauncher
             if (zips.Count == 0) return null;
 
             if (track.Id == "nvidia")
-                foreach (int k in zips) if (lower[k].Contains("windows")) return names[k];
+            {
+                // 官方线要的是纯 Windows 版：排除名字里带 amd 的包
+                //（v1.3.0 里 larp-v1.3.0-amd-windows-amd-FULL.zip 也含 windows，之前就装错了）
+                foreach (int k in zips)
+                    if (lower[k].Contains("windows") && !lower[k].Contains("amd")) return names[k];
+                foreach (int k in zips)
+                    if (lower[k].Contains("windows")) return names[k];
+            }
             if (track.Id == "lowvram")
                 foreach (int k in zips) if (lower[k].Contains("8gb")) return names[k];
 
