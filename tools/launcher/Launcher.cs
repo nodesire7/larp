@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.10.0")]
-[assembly: AssemblyFileVersion("2.2.10.0")]
+[assembly: AssemblyVersion("2.2.11.0")]
+[assembly: AssemblyFileVersion("2.2.11.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.10";
+        public const string Version = "2.2.11";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -622,12 +622,10 @@ namespace LarpZhLauncher
             string digest = null;
             var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
             serializer.MaxJsonLength = int.MaxValue;
-            using (var client = new System.Net.WebClient())
             {
-                client.Headers["User-Agent"] = "GBT-Larp-Launcher/" + AppInfo.Version;
                 for (int page = 1; ; page++)
                 {
-                    string json = client.DownloadString("https://api.github.com/repos/nodesire7/larp/releases?per_page=100&page=" + page);
+                    string json = Updater.ReleaseJson("nodesire7/larp", "?per_page=100&page=" + page);
                     var releases = serializer.DeserializeObject(json) as object[];
                     if (releases == null) throw new IOException("无法解析启动器发行列表");
                     foreach (object item in releases)
@@ -661,7 +659,7 @@ namespace LarpZhLauncher
             string staged = Path.Combine(Paths.ExeDir, ".gbt-launcher-" + Guid.NewGuid().ToString("N") + ".exe");
             try
             {
-                Updater.Download(new Endpoint { Name = "GitHub", Prefix = "" }, url, staged, 30000, null);
+                Updater.DownloadVerified(url, staged, digest.Substring(7), 30000, null);
                 if (!string.Equals(Updater.Hash(staged), digest.Substring(7), StringComparison.OrdinalIgnoreCase)) throw new IOException("启动器 SHA256 校验失败");
                 if (FileVersionInfo.GetVersionInfo(staged).FileVersion != latest.ToString() + ".0") throw new IOException("启动器版本不匹配");
                 return staged;
@@ -710,11 +708,7 @@ namespace LarpZhLauncher
             string folder = Path.Combine(root, "bin", ditto ? "dittosr" : "dlss");
             string dest = Path.Combine(folder, leaf);
             string json;
-            using (var client = new System.Net.WebClient())
-            {
-                client.Headers["User-Agent"] = "GBT-Larp-Launcher/" + AppInfo.Version;
-                json = client.DownloadString("https://api.github.com/repos/" + repo + "/releases/latest");
-            }
+            json = Updater.ReleaseJson(repo, "/latest");
             string tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
             if (tag.Length == 0) throw new IOException("无法读取组件版本");
             string asset = ditto ? "DittoSR.zip" : "larp-" + tag + "-windows-FULL.zip";
@@ -730,7 +724,7 @@ namespace LarpZhLauncher
             string staged = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                Updater.Download(new Endpoint { Name = "GitHub", Prefix = "" }, url, temp, 180000, null);
+                Updater.DownloadVerified(url, temp, digest, 180000, null);
                 if (!string.Equals(Updater.Hash(temp), digest, StringComparison.OrdinalIgnoreCase)) throw new IOException("组件包 SHA256 校验失败");
                 using (var zip = ZipFile.OpenRead(temp))
                 {
@@ -1812,8 +1806,7 @@ namespace LarpZhLauncher
 
         string UpdateOne(TrackInfo track, Action<long, long> progress)
         {
-            List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-            Endpoint best = Updater.SpeedTest(endpoints, 8000);
+            Endpoint best = Updater.BestRoute();
             if (best == null) throw new InvalidOperationException("所有下载源都不可达");
 
             List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
@@ -2824,8 +2817,7 @@ namespace LarpZhLauncher
                 SyncFrameComponents(TrackRoot(track));
                 try
                 {
-                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                    Endpoint best = Updater.BestRoute();
                     if (best != null)
                     {
                         string sourceName = best.Name + "  " + best.ElapsedMs + " ms";
@@ -2932,8 +2924,7 @@ namespace LarpZhLauncher
         {
             try
             {
-                List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-                Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                Endpoint best = Updater.BestRoute();
                 if (best == null) return "?";
                 List<UpstreamRelease> releases = Updater.FetchReleases(Tracks.ById(trackId).Repo, best, 20000);
                 UpstreamRelease newest = Updater.Newest(releases);
@@ -2956,8 +2947,7 @@ namespace LarpZhLauncher
                 string latest = "?";
                 try
                 {
-                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                    Endpoint best = Updater.BestRoute();
                     if (best == null) throw new InvalidOperationException("所有下载源都不可达");
 
                     BeginInvoke(new Action(delegate() { ShowProgress("检查修改器", "正在读取上游版本…"); }));
@@ -3198,8 +3188,7 @@ namespace LarpZhLauncher
                 bool changed = false;
                 try
                 {
-                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                    Endpoint best = Updater.BestRoute();
                     if (best == null) return;
 
                     foreach (TrackInfo track in Tracks.All)
@@ -3540,8 +3529,7 @@ namespace LarpZhLauncher
             report.AppendLine("root=" + (root ?? "(not found)"));
             report.AppendLine("current=" + (current.Length > 0 ? current : "(unknown)") + " [" + channel + "]");
 
-            List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-            Endpoint best = Updater.SpeedTest(endpoints, 8000);
+            Endpoint best = Updater.BestRoute();
             foreach (Endpoint endpoint in endpoints)
             {
                 report.AppendLine("  " + endpoint.Name.PadRight(20) + " " +
@@ -3599,8 +3587,7 @@ namespace LarpZhLauncher
             report.AppendLine("current=" + current + " [" + channel + "]");
             if (root == null) { report.AppendLine("error=no larp root"); WriteReport(report, outFile); return; }
 
-            List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
-            Endpoint best = Updater.SpeedTest(endpoints, 8000);
+            Endpoint best = Updater.BestRoute();
             report.AppendLine("best=" + (best == null ? "(none)" : best.Name + " " + best.ElapsedMs + " ms"));
             if (best == null) { report.AppendLine("error=no reachable endpoint"); WriteReport(report, outFile); return; }
 
