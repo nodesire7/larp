@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.7.0")]
-[assembly: AssemblyFileVersion("2.2.7.0")]
+[assembly: AssemblyVersion("2.2.8.0")]
+[assembly: AssemblyFileVersion("2.2.8.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.7";
+        public const string Version = "2.2.8";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -613,6 +613,66 @@ namespace LarpZhLauncher
         }
     }
 
+    internal static class FrameComponents
+    {
+        // Only official GitHub release assets; require the API's SHA256 digest.
+        public static void Sync(string root, bool ditto)
+        {
+            string repo = ditto ? "Vancete/DittoSR" : "larpcity/larp";
+            string leaf = ditto ? "amd_fidelityfx_dx12.dll" : "nvngx_dlssg.dll";
+            string folder = Path.Combine(root, "bin", ditto ? "dittosr" : "dlss");
+            string dest = Path.Combine(folder, leaf);
+            string json;
+            using (var client = new System.Net.WebClient())
+            {
+                client.Headers["User-Agent"] = "GBT-Larp-Launcher/" + AppInfo.Version;
+                json = client.DownloadString("https://api.github.com/repos/" + repo + "/releases/latest");
+            }
+            string tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
+            if (tag.Length == 0) throw new IOException("无法读取组件版本");
+            string asset = ditto ? "DittoSR.zip" : "larp-" + tag + "-windows-FULL.zip";
+            string pattern = "\"name\"\\s*:\\s*\"" + Regex.Escape(asset) + "\"(?:(?!\"browser_download_url\").)*?\"digest\"\\s*:\\s*\"sha256:([a-fA-F0-9]{64})\"(?:(?!\"browser_download_url\").)*?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"";
+            Match m = Regex.Match(json, pattern, RegexOptions.Singleline);
+            string url = "https://github.com/" + repo + "/releases/download/" + tag + "/" + asset;
+            if (!m.Success || m.Groups[2].Value != url) throw new IOException("组件发行包或可信 SHA256 不可用");
+            string stamp = Path.Combine(folder, ".gbt-" + leaf + ".version");
+            string digest = m.Groups[1].Value;
+            if (File.Exists(dest) && File.Exists(stamp) && File.ReadAllText(stamp) == digest + "|" + Updater.Hash(dest)) return;
+            Directory.CreateDirectory(folder);
+            string temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".zip");
+            string staged = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Updater.Download(new Endpoint { Name = "GitHub", Prefix = "" }, url, temp, 180000, null);
+                if (!string.Equals(Updater.Hash(temp), digest, StringComparison.OrdinalIgnoreCase)) throw new IOException("组件包 SHA256 校验失败");
+                using (var zip = ZipFile.OpenRead(temp))
+                {
+                    ZipArchiveEntry selected = null;
+                    foreach (var entry in zip.Entries)
+                    {
+                        string name = entry.FullName.Replace('\\', '/');
+                        if (ditto ? (name == "build/" + leaf || name == leaf) : name.EndsWith("/bin/dlss/" + leaf, StringComparison.OrdinalIgnoreCase) || name == "bin/dlss/" + leaf)
+                        {
+                            if (selected != null) throw new IOException("组件包内存在重复 DLL");
+                            selected = entry;
+                        }
+                    }
+                    if (selected == null) throw new IOException("发行包未包含 " + leaf);
+                    selected.ExtractToFile(staged, false);
+                }
+                Updater.VerifyPe(staged);
+                if (File.Exists(dest)) File.Replace(staged, dest, dest + ".gbt-backup", true);
+                else File.Move(staged, dest);
+                File.WriteAllText(stamp, digest + "|" + Updater.Hash(dest));
+            }
+            finally
+            {
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(staged); } catch { }
+            }
+        }
+    }
+
     internal static class Options
     {
         public static Dictionary<string, string> Read(string root)
@@ -694,6 +754,7 @@ namespace LarpZhLauncher
             plan.Env["LARP_DATA_DIR"] = Path.Combine(root, "data");
             plan.Env["LARP_FRAME_RATE"] = plan.FrameRate;
             plan.Env["LARP_DLSS_PATH"] = Path.Combine(root, "bin\\dlss");
+            plan.Env["LARP_DITTOSR_PATH"] = Path.Combine(root, "bin\\dittosr");
             plan.Env["LARP_FSR_PATH"] = Path.Combine(root, "bin\\fsr");
             plan.Env["LARP_DS_TRIGGERS"] = "1";
             plan.Env["LARP_PROMPTS"] = "auto";
@@ -2646,6 +2707,7 @@ namespace LarpZhLauncher
             var worker = new System.Threading.Thread(delegate()
             {
                 bool newer = false;
+                SyncFrameComponents(TrackRoot(track));
                 try
                 {
                     List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
@@ -2854,6 +2916,7 @@ namespace LarpZhLauncher
                             ShowProgress("正在更新", "正在更新 " + project + "…  " + percent + "%");
                         }));
                     });
+                    SyncFrameComponents(TrackRoot(track));
                     RememberTag(track.Repo, CurrentUpstreamCommit.Length > 7 ? CurrentUpstreamCommit.Substring(0, 7)
                         : (CurrentUpstreamCommit.Length > 0 ? CurrentUpstreamCommit : CurrentUpstreamTag));
                     BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "✓ " + result); }));
@@ -3060,6 +3123,15 @@ namespace LarpZhLauncher
         {
             string title;
             return track != null && _titles.TryGetValue(track.Repo, out title) ? title : "…";
+        }
+
+        void SyncFrameComponents(string root)
+        {
+            foreach (bool ditto in new bool[] { false, true })
+            {
+                try { FrameComponents.Sync(root, ditto); }
+                catch (Exception ex) { string note = (ditto ? "DittoSR" : "DLSS FG") + " 更新失败：" + ex.Message; BeginInvoke(new Action(delegate { _log.Add(note); AppendLogView(note); })); }
+            }
         }
 
         void LaunchTrack(string trackId)
