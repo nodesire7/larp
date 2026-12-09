@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.9.0")]
-[assembly: AssemblyFileVersion("2.2.9.0")]
+[assembly: AssemblyVersion("2.2.10.0")]
+[assembly: AssemblyFileVersion("2.2.10.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.9";
+        public const string Version = "2.2.10";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -617,25 +617,52 @@ namespace LarpZhLauncher
     {
         public static string Prepare()
         {
-            string json;
+            Version latest = new Version(AppInfo.Version);
+            string url = null;
+            string digest = null;
+            var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+            serializer.MaxJsonLength = int.MaxValue;
             using (var client = new System.Net.WebClient())
             {
                 client.Headers["User-Agent"] = "GBT-Larp-Launcher/" + AppInfo.Version;
-                json = client.DownloadString("https://api.github.com/repos/nodesire7/larp/releases/latest");
+                for (int page = 1; ; page++)
+                {
+                    string json = client.DownloadString("https://api.github.com/repos/nodesire7/larp/releases?per_page=100&page=" + page);
+                    var releases = serializer.DeserializeObject(json) as object[];
+                    if (releases == null) throw new IOException("无法解析启动器发行列表");
+                    foreach (object item in releases)
+                    {
+                        var release = item as Dictionary<string, object>;
+                        if (release == null || (bool)release["draft"] || (bool)release["prerelease"]) continue;
+                        string tag = release["tag_name"] as string;
+                        Version candidate;
+                        if (tag == null || !Regex.IsMatch(tag, @"^v[0-9]+\.[0-9]+\.[0-9]+$") ||
+                            !Version.TryParse(tag.Substring(1), out candidate) || candidate.CompareTo(latest) <= 0) continue;
+                        var assets = release["assets"] as object[];
+                        if (assets == null) continue;
+                        string name = "GTA6-Launcher-" + tag + ".exe";
+                        foreach (object entry in assets)
+                        {
+                            var asset = entry as Dictionary<string, object>;
+                            if (asset == null || !object.Equals(asset["name"], name)) continue;
+                            string expectedUrl = "https://github.com/nodesire7/larp/releases/download/" + tag + "/" + name;
+                            if (!object.Equals(asset["browser_download_url"], expectedUrl)) continue;
+                            latest = candidate;
+                            url = expectedUrl;
+                            digest = asset.ContainsKey("digest") ? asset["digest"] as string : null;
+                            break;
+                        }
+                    }
+                    if (releases.Length < 100) break;
+                }
             }
-            string tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"(v[0-9]+\\.[0-9]+\\.[0-9]+)\"").Groups[1].Value;
-            Version latest;
-            if (tag.Length == 0 || !Version.TryParse(tag.Substring(1), out latest) || latest.CompareTo(new Version(AppInfo.Version)) <= 0) return null;
-            string asset = "GTA6-Launcher-" + tag + ".exe";
-            string pattern = "\"name\"\\s*:\\s*\"" + Regex.Escape(asset) + "\"(?:(?!\"browser_download_url\").)*?\"digest\"\\s*:\\s*\"sha256:([a-fA-F0-9]{64})\"(?:(?!\"browser_download_url\").)*?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"";
-            Match m = Regex.Match(json, pattern, RegexOptions.Singleline);
-            string url = "https://github.com/nodesire7/larp/releases/download/" + tag + "/" + asset;
-            if (!m.Success || m.Groups[2].Value != url) throw new IOException("启动器发行包或 SHA256 不可用");
+            if (url == null) return null;
+            if (digest == null || !Regex.IsMatch(digest, @"^sha256:[a-fA-F0-9]{64}$")) throw new IOException("最新版启动器缺少可信 SHA256");
             string staged = Path.Combine(Paths.ExeDir, ".gbt-launcher-" + Guid.NewGuid().ToString("N") + ".exe");
             try
             {
                 Updater.Download(new Endpoint { Name = "GitHub", Prefix = "" }, url, staged, 30000, null);
-                if (!string.Equals(Updater.Hash(staged), m.Groups[1].Value, StringComparison.OrdinalIgnoreCase)) throw new IOException("启动器 SHA256 校验失败");
+                if (!string.Equals(Updater.Hash(staged), digest.Substring(7), StringComparison.OrdinalIgnoreCase)) throw new IOException("启动器 SHA256 校验失败");
                 if (FileVersionInfo.GetVersionInfo(staged).FileVersion != latest.ToString() + ".0") throw new IOException("启动器版本不匹配");
                 return staged;
             }
