@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.4.0")]
-[assembly: AssemblyFileVersion("2.2.4.0")]
+[assembly: AssemblyVersion("2.2.5.0")]
+[assembly: AssemblyFileVersion("2.2.5.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.4";
+        public const string Version = "2.2.5";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1019,6 +1019,7 @@ namespace LarpZhLauncher
             // 显卡 + 线路：选了非官方线路且它已装好，就切到它的目录
             _includePre = string.Equals(Paths.ReadConfig("channel"), "preview", StringComparison.OrdinalIgnoreCase);
             LoadTitles();
+            LoadSeenTags();
             _gpu = GpuInfo.Detect();
             _trackId = Paths.ReadConfig("track");
             if (string.IsNullOrEmpty(_trackId)) _trackId = Tracks.Recommended(_gpu).Id;
@@ -1598,6 +1599,7 @@ namespace LarpZhLauncher
             List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
             UpstreamRelease newest = Updater.Newest(releases);
             if (newest == null) throw new InvalidOperationException("没有拿到发行版");
+            CurrentUpstreamTag = newest.Tag;
 
             List<string> names = Updater.FetchAssetNames(best, track.Repo, newest.Tag, 20000);
             string asset = Tracks.PickFor(track, names, _gpu == null ? 0 : _gpu.MemoryMb, false);
@@ -2561,7 +2563,10 @@ namespace LarpZhLauncher
                         BeginInvoke(new Action(delegate() { ShowProgress("检查更新", "正在读取 " + project + " 的上游版本…"); }));
                         List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
                         UpstreamRelease newest = Updater.Newest(releases);
-                        newer = newest != null && !HasTag(track, newest.Tag);
+                        newer = newest != null
+                            && !string.Equals(SeenTag(track.Repo), newest.Tag, StringComparison.OrdinalIgnoreCase)
+                            && !HasTag(track, newest.Tag);
+                        if (newer) RememberTag(track.Repo, newest.Tag);
                     }
                 }
                 catch { }
@@ -2724,6 +2729,7 @@ namespace LarpZhLauncher
                             ShowProgress("正在更新", "正在更新 " + project + "…  " + percent + "%");
                         }));
                     });
+                    RememberTag(track.Repo, CurrentUpstreamTag);
                     BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "✓ " + result); }));
                 }
                 catch (Exception ex)
@@ -2787,7 +2793,61 @@ namespace LarpZhLauncher
 
         /// <summary>按指定线路启动（会先把该线路设为当前，日志/设置跟着走）。</summary>
         string _pendingLaunchTrack;
+        string CurrentUpstreamTag = "";
         readonly Dictionary<string, string> _titles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        readonly Dictionary<string, string> _seenTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        string VersionsFile
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "larp-launcher", "upstream-versions.txt");
+            }
+        }
+
+        void LoadSeenTags()
+        {
+            try
+            {
+                if (!File.Exists(VersionsFile)) return;
+                foreach (string line in File.ReadAllLines(VersionsFile, Encoding.UTF8))
+                {
+                    int tab = line.IndexOf('\t');
+                    if (tab <= 0) continue;
+                    _seenTags[line.Substring(0, tab)] = line.Substring(tab + 1);
+                }
+            }
+            catch { }
+        }
+
+        void SaveSeenTags()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(VersionsFile));
+                var lines = new List<string>();
+                foreach (var pair in _seenTags) lines.Add(pair.Key + "\t" + pair.Value);
+                File.WriteAllLines(VersionsFile, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        string SeenTag(string repo)
+        {
+            string tag;
+            return repo != null && _seenTags.TryGetValue(repo, out tag) ? tag : "";
+        }
+
+        /// <summary>记住“这个上游的这个版本已经处理过（装过或用户跳过）”，下次不再提示。</summary>
+        void RememberTag(string repo, string tag)
+        {
+            if (string.IsNullOrEmpty(repo) || string.IsNullOrEmpty(tag)) return;
+            if (SeenTag(repo) == tag) return;
+            _seenTags[repo] = tag;
+            SaveSeenTags();
+        }
 
         string TitlesFile
         {
