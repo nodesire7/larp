@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.14.0")]
-[assembly: AssemblyFileVersion("2.2.14.0")]
+[assembly: AssemblyVersion("2.2.15.0")]
+[assembly: AssemblyFileVersion("2.2.15.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.14";
+        public const string Version = "2.2.15";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1522,6 +1522,16 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("继续更新", "", "dlg:apply"));
                 _rows.Add(Row.Item("取消", "", "dlg:cancel"));
             }
+            else if (dialog.Mode == "hotfix")
+            {
+                _rows.Add(Row.Item("应用修复", "下载并部署", "dlg:hotfix-yes"));
+                _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
+            else if (dialog.Mode == "hotfix-undo")
+            {
+                _rows.Add(Row.Item("撤销修复", "删除 19 个数据文件", "dlg:hotfix-undo-yes"));
+                _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
             else if (dialog.Mode == "progress")
             {
                 _rows.Add(Row.Hint("请稍候…"));
@@ -2510,6 +2520,15 @@ namespace LarpZhLauncher
             }
 
             if (code == "trainer-yes") { RunTrainerInstall("正在安装修改器…"); return; }
+            if (code == "hotfix-yes") { ApplyTrainerHotfix(); return; }
+            if (code == "hotfix-undo-yes")
+            {
+                _dialog = null;
+                Rebuild();
+                RemoveTrainerHotfix();
+                ShowResult("修改器修复", "已撤销");
+                return;
+            }
             if (code == "updates-skip")
             {
                 string pending = _pendingLaunchTrack;
@@ -3007,39 +3026,83 @@ namespace LarpZhLauncher
         void TrainerHotfixCommand()
         {
             if (_updateBusy || _process != null) return;
+
+            string dir = HotfixDir(), marker = Path.Combine(dir, "gbt-data-hotfix.manifest");
+            if (File.Exists(marker))
+            {
+                var undo = new DialogPage();
+                undo.Mode = "hotfix-undo";
+                undo.Title = "WorldSmith 数据修复";
+                undo.Body.Add("已安装临时数据修复（19 个文件）。");
+                undo.Body.Add("现在撤销吗？");
+                OpenDialog(undo);
+                return;
+            }
+
             try
             {
-                string dir = HotfixDir(), marker = Path.Combine(dir, "gbt-data-hotfix.manifest");
-                if (File.Exists(marker))
-                {
-                    if (MessageBox.Show("撤销临时数据修复？", "WorldSmith", MessageBoxButtons.YesNo) == DialogResult.Yes)
-                    { RemoveTrainerHotfix(); ShowResult("修改器修复", "已撤销"); }
-                    return;
-                }
                 int found = 0;
                 foreach (TrackInfo track in Tracks.All)
                 {
                     if (track.Id == "trainer") continue;
-                    string root = TrackRoot(track);
-                    if (root == null) continue;
-                    string dll = Path.Combine(root, "mods", "worldsmith.dll");
+                    string trackRoot = TrackRoot(track);
+                    if (trackRoot == null) continue;
+                    string dll = Path.Combine(trackRoot, "mods", "worldsmith.dll");
                     if (!File.Exists(dll)) continue;
                     if (HotfixHash(dll) != HotfixDllHash)
                         throw new IOException("存在其他版本修改器，共享数据目录不适合应用此修复。");
                     found++;
                 }
                 if (found == 0) throw new IOException("未检测到受影响的修改器 DLL。");
-                if (MessageBox.Show("应用实验性数据修复？将自动下载修复包。不会替换 DLL 或存档。worldsmith by worldsmithh", "WorldSmith", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            }
+            catch (Exception ex) { ShowResult("修改器修复", ex.Message); return; }
+
+            var confirm = new DialogPage();
+            confirm.Mode = "hotfix";
+            confirm.Title = "WorldSmith 数据修复";
+            confirm.Body.Add("车辆/模型等列表为空是上游数据溢出导致的。");
+            confirm.Body.Add("应用实验性数据修复？不会替换 DLL 或存档。");
+            confirm.Body.Add("worldsmith by worldsmithh");
+            OpenDialog(confirm);
+        }
+
+        /// <summary>真正下载并部署修复包（在后台跑，界面显示百分比）。</summary>
+        void ApplyTrainerHotfix()
+        {
+            if (_updateBusy) return;
+            _updateBusy = true;
+            _dialog = null;
+            ShowProgress("正在下载修复包", "正在测速…");
+
+            var worker = new System.Threading.Thread(delegate()
+            {
+                string result;
                 string hotfixFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + "-worldsmith-hotfix.zip");
                 try
                 {
                     Endpoint route = Updater.BestRoute();
                     if (route == null) throw new IOException("所有下载源都不可达");
-                    Updater.Download(route, "https://github.com/nodesire7/larp/releases/download/worldsmith-hotfix-2026.12.09/worldsmith-hotfix.zip", hotfixFile, 60000, null);
+                    BeginInvoke(new Action(delegate() { ShowProgress("正在下载修复包", "下载源：" + route.Name + "  " + route.ElapsedMs + " ms"); }));
+
+                    int lastPercent = -1;
+                    Updater.Download(route,
+                        "https://github.com/nodesire7/larp/releases/download/worldsmith-hotfix-2026.12.09/worldsmith-hotfix.zip",
+                        hotfixFile, 600000, delegate(long done, long total)
+                        {
+                            if (total <= 0) return;
+                            int percent = (int)(done * 100 / total);
+                            if (percent == lastPercent) return;
+                            lastPercent = percent;
+                            BeginInvoke(new Action(delegate() { ShowProgress("正在下载修复包", "已下载 " + percent + "%"); }));
+                        });
+
                     if (HotfixHash(hotfixFile) != HotfixZipHash) throw new IOException("修复包 SHA256 不匹配。");
+
+                    string dir = HotfixDir(), marker = Path.Combine(dir, "gbt-data-hotfix.manifest");
                     Directory.CreateDirectory(dir);
                     foreach (string name in HotfixNames)
                         if (File.Exists(Path.Combine(dir, name))) throw new IOException("已有外置数据，不覆盖：" + name);
+
                     string stage = Path.Combine(dir, "gbt-stage-" + Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(stage);
                     var installed = new List<string>();
@@ -3064,6 +3127,7 @@ namespace LarpZhLauncher
                             installed.Add(name);
                         }
                         File.WriteAllLines(marker, manifest.ToArray());
+                        result = "已部署 " + installed.Count + " 个数据文件到\n" + dir + "\n\n请启动游戏验证；再次点击可撤销。";
                     }
                     catch
                     {
@@ -3073,10 +3137,19 @@ namespace LarpZhLauncher
                     }
                     finally { Directory.Delete(stage, true); }
                 }
-                finally { if (File.Exists(hotfixFile)) File.Delete(hotfixFile); }
-                ShowResult("修改器修复", "已部署 19 个数据文件，请启动游戏验证。再次点击可撤销。");
-            }
-            catch (Exception ex) { ShowResult("修改器修复", ex.Message); }
+                catch (Exception ex) { result = "失败：" + ex.Message; }
+                finally { try { if (File.Exists(hotfixFile)) File.Delete(hotfixFile); } catch { } }
+
+                BeginInvoke(new Action(delegate()
+                {
+                    _updateBusy = false;
+                    _dialog = null;
+                    Rebuild();
+                    ShowResult("WorldSmith 数据修复", result);
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
         }
 
         void TrainerCommand()
