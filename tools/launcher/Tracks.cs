@@ -150,7 +150,8 @@ namespace LarpZhLauncher
     /// <summary>一条运行线路。</summary>
     internal sealed class TrackInfo
     {
-        public string Id;          // official / amd / delusion
+        public string Id;          // nvidia / amd / lowvram / trainer
+        public string Project;     // 左列显示的项目名（Larp / larp-amd / ...）
         public string Name;        // 官方（NVIDIA）
         public string Repo;        // owner/name
         public string Folder;      // 安装目录名
@@ -168,22 +169,22 @@ namespace LarpZhLauncher
             // 写死四个上游：仓库 -> 目录。只取各自最新一次发布。
             new TrackInfo
             {
-                Id = "nvidia", Name = "官方 NVIDIA", Repo = "larpcity/larp", Folder = "Larp",
+                Id = "nvidia", Project = "Larp", Name = "官方 NVIDIA", Repo = "larpcity/larp", Folder = "Larp",
                 Targets = GpuVendor.Nvidia, Blurb = "larpcity/larp"
             },
             new TrackInfo
             {
-                Id = "amd", Name = "AMD", Repo = "iceboerg00/larp-amd", Folder = "Larp-AMD",
+                Id = "amd", Project = "larp-amd", Name = "AMD", Repo = "iceboerg00/larp-amd", Folder = "Larp-AMD",
                 Targets = GpuVendor.Amd, Blurb = "iceboerg00/larp-amd"
             },
             new TrackInfo
             {
-                Id = "lowvram", Name = "低配显存", Repo = "DelusionalWizard/DelusionFix", Folder = "Larp-Delusion",
+                Id = "lowvram", Project = "DelusionFix", Name = "低配显存", Repo = "DelusionalWizard/DelusionFix", Folder = "Larp-Delusion",
                 Targets = GpuVendor.Nvidia, Blurb = "DelusionalWizard/DelusionFix"
             },
             new TrackInfo
             {
-                Id = "trainer", Name = "修改器", Repo = "worldsmithh/WorldSmithTrainerVI", Folder = "",
+                Id = "trainer", Project = "WorldSmith", Name = "修改器", Repo = "worldsmithh/WorldSmithTrainerVI", Folder = "",
                 Targets = GpuVendor.Unknown, Blurb = "worldsmithh/WorldSmithTrainerVI"
             },
         };

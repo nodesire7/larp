@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.2.1.0")]
+[assembly: AssemblyFileVersion("2.2.1.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.0";
+        public const string Version = "2.2.1";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1018,6 +1018,7 @@ namespace LarpZhLauncher
 
             // 显卡 + 线路：选了非官方线路且它已装好，就切到它的目录
             _includePre = string.Equals(Paths.ReadConfig("channel"), "preview", StringComparison.OrdinalIgnoreCase);
+            LoadTitles();
             _gpu = GpuInfo.Detect();
             _trackId = Paths.ReadConfig("track");
             if (string.IsNullOrEmpty(_trackId)) _trackId = Tracks.Recommended(_gpu).Id;
@@ -1074,6 +1075,7 @@ namespace LarpZhLauncher
             // 窗口一出现就抢到前台，避免第一次点击只用于激活窗口
             Activate();
             BringToFront();
+            RefreshTitles();
         }
 
         protected override void OnResize(EventArgs e)
@@ -1081,6 +1083,19 @@ namespace LarpZhLauncher
             base.OnResize(e);
             LayoutRows();
             Invalidate();
+        }
+
+        /// <summary>左侧项目名 + 右侧上游标题；标题太长就换行完整显示，不截断。</summary>
+        void AddTitleRow(string label, string title, string action)
+        {
+            int room = Columns - 4 - Glyphs.Cells(label) - 2;
+            if (Glyphs.Cells(title) <= room)
+            {
+                _rows.Add(Row.Item(label, title, action));
+                return;
+            }
+            _rows.Add(Row.Item(label, "", action));
+            AddWrappedLines(title, 2, Ui.Dim);
         }
 
         void BuildMainPage()
@@ -1110,8 +1125,7 @@ namespace LarpZhLauncher
                 if (!TrackInstalled(track)) continue;
                 anyTrack = true;
 
-                string version = TrackVersion(track);
-                _rows.Add(Row.Item(track.Name, version.Length > 0 ? version : "已安装", "launch:" + track.Id));
+                AddTitleRow(track.Project, TitleOf(track), "launch:" + track.Id);
             }
             if (!anyTrack)
                 _rows.Add(Row.Item("启动游戏", "还没装线路，去「显卡与线路」", "tracks"));
@@ -1125,7 +1139,8 @@ namespace LarpZhLauncher
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("运行日志", _process == null ? "" : "运行中", "log"));
             _rows.Add(Row.Item("导出运行日志", "写入 logs 目录", "export"));
-            _rows.Add(Row.Item("安装 / 更新修改器", TrainerTagForUi().Length > 0 ? TrainerTagForUi() : "未安装", "trainer"));
+            TrackInfo trainerTrack = Tracks.ById("trainer");
+            AddTitleRow(trainerTrack.Project, TitleOf(trainerTrack), "trainer");
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
 
@@ -2714,6 +2729,92 @@ namespace LarpZhLauncher
 
         /// <summary>按指定线路启动（会先把该线路设为当前，日志/设置跟着走）。</summary>
         string _pendingLaunchTrack;
+        readonly Dictionary<string, string> _titles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        string TitlesFile
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "larp-launcher", "upstream-titles.txt");
+            }
+        }
+
+        void LoadTitles()
+        {
+            try
+            {
+                if (!File.Exists(TitlesFile)) return;
+                foreach (string line in File.ReadAllLines(TitlesFile, Encoding.UTF8))
+                {
+                    int tab = line.IndexOf('\t');
+                    if (tab <= 0) continue;
+                    _titles[line.Substring(0, tab)] = line.Substring(tab + 1);
+                }
+            }
+            catch { }
+        }
+
+        void SaveTitles()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(TitlesFile));
+                var lines = new List<string>();
+                foreach (var pair in _titles) lines.Add(pair.Key + "\t" + pair.Value);
+                File.WriteAllLines(TitlesFile, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        /// <summary>后台拉四个仓库最新一次发布的标题（上游原文，不改写）。</summary>
+        void RefreshTitles()
+        {
+            var worker = new System.Threading.Thread(delegate()
+            {
+                bool changed = false;
+                try
+                {
+                    List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
+                    Endpoint best = Updater.SpeedTest(endpoints, 8000);
+                    if (best == null) return;
+
+                    foreach (TrackInfo track in Tracks.All)
+                    {
+                        try
+                        {
+                            List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
+                            UpstreamRelease newest = Updater.Newest(releases);
+                            if (newest == null || newest.Title.Length == 0) continue;
+                            if (!_titles.ContainsKey(track.Repo) || _titles[track.Repo] != newest.Title)
+                            {
+                                _titles[track.Repo] = newest.Title;
+                                changed = true;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+
+                if (changed)
+                {
+                    SaveTitles();
+                    BeginInvoke(new Action(delegate()
+                    {
+                        if (_page == Page.Main) Rebuild();
+                    }));
+                }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        string TitleOf(TrackInfo track)
+        {
+            string title;
+            return track != null && _titles.TryGetValue(track.Repo, out title) ? title : "…";
+        }
 
         void LaunchTrack(string trackId)
         {
