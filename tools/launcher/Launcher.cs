@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.13.0")]
-[assembly: AssemblyFileVersion("2.2.13.0")]
+[assembly: AssemblyVersion("2.2.14.0")]
+[assembly: AssemblyFileVersion("2.2.14.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.13";
+        public const string Version = "2.2.14";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -2972,7 +2972,7 @@ namespace LarpZhLauncher
         // Optional data workaround; worldsmith by worldsmithh (GPL-3.0-or-later).
         static readonly string[] HotfixNames = ("animals.tsv appearance.txt emotes.tsv ipl-names.tsv liveries.tsv names.txt names2.txt ped-models.tsv prop-catalogue.tsv property-names.tsv props.txt unique-variants.tsv vehicle-names.txt vehicle-presets.tsv vehicle-slots.tsv vehicles.txt wardrobe.txt weapon-models.txt weapon-presets.txt").Split(' ');
         const string HotfixDllHash = "B2B2F15FEC4677BBEB984B124B8EA81C2DAEF38562C70DD67ADC1DFA87231456";
-        const string HotfixZipHash = "FDFF0A16236282BE24EC93E9F979DFF326AF84A4D6D8B02BB3B200B237B8F791";
+        const string HotfixZipHash = "E4B8264949A28D107FF3C01F5A7FC021DC113DC35BF8D0A73585D5195A14930C";
         static string HotfixHash(string path)
         {
             using (var stream = File.OpenRead(path))
@@ -3029,12 +3029,14 @@ namespace LarpZhLauncher
                     found++;
                 }
                 if (found == 0) throw new IOException("未检测到受影响的修改器 DLL。");
-                if (MessageBox.Show("应用实验性数据修复？请选择已下载的修复 ZIP。不会替换 DLL 或存档。worldsmith by worldsmithh", "WorldSmith", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                using (var picker = new OpenFileDialog())
+                if (MessageBox.Show("应用实验性数据修复？将自动下载修复包。不会替换 DLL 或存档。worldsmith by worldsmithh", "WorldSmith", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                string hotfixFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + "-worldsmith-hotfix.zip");
+                try
                 {
-                    picker.Filter = "WorldSmith 修复包 (*.zip)|*.zip";
-                    if (picker.ShowDialog() != DialogResult.OK) return;
-                    if (HotfixHash(picker.FileName) != HotfixZipHash) throw new IOException("修复包 SHA256 不匹配。");
+                    Endpoint route = Updater.BestRoute();
+                    if (route == null) throw new IOException("所有下载源都不可达");
+                    Updater.Download(route, "https://github.com/nodesire7/larp/releases/download/worldsmith-hotfix-2026.12.09/worldsmith-hotfix.zip", hotfixFile, 60000, null);
+                    if (HotfixHash(hotfixFile) != HotfixZipHash) throw new IOException("修复包 SHA256 不匹配。");
                     Directory.CreateDirectory(dir);
                     foreach (string name in HotfixNames)
                         if (File.Exists(Path.Combine(dir, name))) throw new IOException("已有外置数据，不覆盖：" + name);
@@ -3044,7 +3046,7 @@ namespace LarpZhLauncher
                     try
                     {
                         var manifest = new List<string>();
-                        using (var zip = ZipFile.OpenRead(picker.FileName))
+                        using (var zip = ZipFile.OpenRead(hotfixFile))
                         {
                             foreach (string name in HotfixNames)
                             {
@@ -3071,6 +3073,7 @@ namespace LarpZhLauncher
                     }
                     finally { Directory.Delete(stage, true); }
                 }
+                finally { if (File.Exists(hotfixFile)) File.Delete(hotfixFile); }
                 ShowResult("修改器修复", "已部署 19 个数据文件，请启动游戏验证。再次点击可撤销。");
             }
             catch (Exception ex) { ShowResult("修改器修复", ex.Message); }
