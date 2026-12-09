@@ -127,6 +127,10 @@ namespace LarpZhLauncher
                     return new List<Endpoint>(cachedRoutes);
                 var routes = Endpoints(proxy);
                 SpeedTest(routes, 4000);
+                // 4 秒太紧时（慢网）可能一个源都测不出来，再来一轮更宽的
+                bool anyOk = false;
+                foreach (Endpoint route in routes) if (route.Ok) { anyOk = true; break; }
+                if (!anyOk) SpeedTest(routes, 12000);
                 routes.Sort(delegate(Endpoint a, Endpoint b) {
                     return (a.Ok ? a.ElapsedMs : int.MaxValue).CompareTo(b.Ok ? b.ElapsedMs : int.MaxValue);
                 });
