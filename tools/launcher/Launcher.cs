@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.6";
+        public const string Version = "2.2.7";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -458,29 +458,60 @@ namespace LarpZhLauncher
             }
         }
 
+        public static List<string> Nearby(string seed)
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string dir = seed;
+            for (int depth = 0; depth < 3 && !string.IsNullOrEmpty(dir); depth++)
+            {
+                if (seen.Add(dir)) result.Add(dir);
+                if (SafeParent(dir) != null)
+                {
+                    try {
+                        foreach (string child in Directory.GetDirectories(dir))
+                            if (seen.Add(child)) result.Add(child);
+                    } catch { }
+                }
+                dir = SafeParent(dir);
+            }
+            return result;
+        }
+
+        public static string TrackIdentity(string root)
+        {
+            if (!IsLarpRoot(root)) return null;
+            try {
+                string marker = Path.Combine(root, ".gbt-track");
+                if (File.Exists(marker))
+                {
+                    string id = File.ReadAllText(marker).Trim();
+                    foreach (TrackInfo t in Tracks.All)
+                        if (t.Id != "trainer" && t.Id == id) return id;
+                }
+                string name = Path.GetFileName(root.TrimEnd('\\'));
+                foreach (TrackInfo t in Tracks.All)
+                    if (t.Id != "trainer" && string.Equals(name, t.Folder, StringComparison.OrdinalIgnoreCase)) return t.Id;
+                string build = Path.Combine(root, "BUILD.txt");
+                if (File.Exists(build))
+                {
+                    string value = File.ReadAllText(build).ToLowerInvariant();
+                    if (value.Contains("delusion")) return "lowvram";
+                    if (value.Contains("larp-amd") || value.Contains("iceboerg")) return "amd";
+                    if (value.Contains("larpcity/larp")) return "nvidia";
+                }
+            } catch { }
+            return null;
+        }
+
         public static string FindLarpRoot()
         {
-            string configured = ReadConfig("larp_root");
-            if (!string.IsNullOrEmpty(configured) && IsLarpRoot(configured)) return configured;
-
-            string exeDir = ExeDir;
-            var candidates = new List<string>();
-            candidates.Add(exeDir);
-            candidates.Add(Path.Combine(exeDir, "Larp"));
-            string up1 = SafeParent(exeDir);
-            if (up1 != null)
-            {
-                candidates.Add(up1);
-                candidates.Add(Path.Combine(up1, "Larp"));
-                string up2 = SafeParent(up1);
-                if (up2 != null) candidates.Add(up2);
-            }
-
-            foreach (string candidate in candidates)
-            {
+            string manual = ReadConfig("manual_root");
+            if (IsLarpRoot(manual)) return manual;
+            foreach (string candidate in Nearby(ExeDir))
                 if (IsLarpRoot(candidate)) return candidate;
-            }
-            return null;
+            string configured = ReadConfig("larp_root");
+            return IsLarpRoot(configured) ? configured : null;
         }
 
         static string SafeParent(string dir)
@@ -509,24 +540,26 @@ namespace LarpZhLauncher
 
         public static string ReadGameDir(string root)
         {
-            try
+            string manual = ReadConfig("manual_game");
+            if (HasGame(manual)) return manual;
+            foreach (string candidate in Nearby(ExeDir))
+                if (HasGame(candidate)) return candidate;
+            if (root != null)
             {
-                string file = Path.Combine(root, "game-dir.txt");
-                if (File.Exists(file))
-                {
-                    string[] lines = File.ReadAllLines(file, Encoding.UTF8);
-                    if (lines.Length > 0)
+                foreach (string candidate in Nearby(root))
+                    if (HasGame(candidate)) return candidate;
+                try {
+                    string file = Path.Combine(root, "game-dir.txt");
+                    if (File.Exists(file))
                     {
-                        string value = lines[0].Trim().Trim('"');
-                        if (value.Length > 0) return value;
+                        string value = File.ReadAllText(file, Encoding.UTF8).Trim().Trim('"');
+                        if (!Path.IsPathRooted(value)) value = Path.Combine(root, value);
+                        if (HasGame(value)) return value;
                     }
-                }
+                } catch { }
             }
-            catch { }
-
             string configured = ReadConfig("game_dir");
-            if (!string.IsNullOrEmpty(configured) && HasGame(configured)) return configured;
-            return null;
+            return HasGame(configured) ? configured : null;
         }
 
         public static void SaveGameDir(string root, string gameDir)
@@ -1013,7 +1046,6 @@ namespace LarpZhLauncher
         void Detect()
         {
             if (_larpRoot == null) _larpRoot = Paths.FindLarpRoot();
-            if (_larpRoot == null) return;
             _gameDir = Paths.ReadGameDir(_larpRoot);
 
             // 显卡 + 线路：选了非官方线路且它已装好，就切到它的目录
@@ -1021,7 +1053,7 @@ namespace LarpZhLauncher
             LoadTitles();
             LoadSeenTags();
             _gpu = GpuInfo.Detect();
-            _trackId = Paths.ReadConfig("track");
+            _trackId = Paths.TrackIdentity(_larpRoot) ?? Paths.ReadConfig("track");
             if (string.IsNullOrEmpty(_trackId)) _trackId = Tracks.Recommended(_gpu).Id;
             ApplyTrackRoot();
         }
@@ -1123,10 +1155,10 @@ namespace LarpZhLauncher
             bool anyTrack = false;
             foreach (TrackInfo track in Tracks.All)
             {
-                if (!TrackInstalled(track)) continue;
+                if (track.Id == "trainer") continue;
                 anyTrack = true;
 
-                AddTitleRow(track.Project, TitleOf(track), "launch:" + track.Id);
+                AddTitleRow(track.Project, TrackInstalled(track) ? TitleOf(track) : "未安装 · 下载并启动", "launch:" + track.Id);
             }
             if (!anyTrack)
                 _rows.Add(Row.Item("启动游戏", "还没装线路，去「显卡与线路」", "tracks"));
@@ -1134,6 +1166,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Item("主机模拟", _seriesS ? "Xbox Series S（Enter 切到 X）" : "Xbox Series X（Enter 切到 S）", "series"));
             _rows.Add(Row.Line());
             _rows.Add(Row.Item("选择游戏目录", AppInfo.GameExe, "choose"));
+            _rows.Add(Row.Item("恢复自动识别", "", "auto-path"));
             _rows.Add(Row.Item("重新定位兼容层", "bin\\larp.exe", "relocate"));
             _rows.Add(Row.Item("修复 NVIDIA 着色器堆", "0x887A0005", "heap"));
             _rows.Add(Row.Item("Defender 白名单", "可选，编译更快", "defender"));
@@ -1461,7 +1494,7 @@ namespace LarpZhLauncher
                 string parent = Path.GetDirectoryName(_larpRoot.TrimEnd('\\'));
                 if (!string.IsNullOrEmpty(parent)) return parent;
             }
-            if (_gameDir != null) return Path.GetDirectoryName(_gameDir.TrimEnd('\\'));
+            if (_gameDir != null) return Path.GetDirectoryName(_gameDir.TrimEnd('\\')) ?? _gameDir;
             return null;
         }
 
@@ -1474,7 +1507,10 @@ namespace LarpZhLauncher
         {
             if (track == null) return null;
             // 只有当前正在用的线路就是官方线时才用 _larpRoot；否则会写进别人家的目录
-            if (track.Id == _trackId && _larpRoot != null && Paths.IsLarpRoot(_larpRoot)) return _larpRoot;
+            if (track.Id == "trainer") return null;
+            if (Paths.TrackIdentity(_larpRoot) == track.Id) return _larpRoot;
+            foreach (string candidate in Paths.Nearby(Paths.ExeDir))
+                if (Paths.TrackIdentity(candidate) == track.Id) return candidate;
 
             string baseDir = InstallBase();
             if (baseDir == null) return null;
@@ -1488,7 +1524,7 @@ namespace LarpZhLauncher
             if (baseDir == null) return;
             TrackInfo track = CurrentTrack;
             string root = TrackRoot(track);
-            if (root != null && Paths.IsLarpRoot(root)) _larpRoot = root;
+            _larpRoot = root != null && Paths.IsLarpRoot(root) ? root : null;
         }
 
         bool TrackInstalled(TrackInfo track)
@@ -1576,7 +1612,9 @@ namespace LarpZhLauncher
                     }
                     if (name.Length == 0) continue;
 
-                    string destination = Path.Combine(targetDir, name.Replace('/', '\\'));
+                    string destination = Path.GetFullPath(Path.Combine(targetDir, name.Replace('/', '\\')));
+                    if (!destination.StartsWith(Path.GetFullPath(targetDir).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("ZIP 路径越界");
                     Directory.CreateDirectory(Path.GetDirectoryName(destination));
                     entry.ExtractToFile(destination, true);
                     count++;
@@ -1604,6 +1642,8 @@ namespace LarpZhLauncher
             CurrentUpstreamCommit = Updater.ReleaseCommit(best, track.Repo, newest.Tag, 20000);
 
             List<string> names = Updater.FetchAssetNames(best, track.Repo, newest.Tag, 20000);
+            if (track.Id != "trainer" && !TrackInstalled(track))
+                names.RemoveAll(n => n.IndexOf("update", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("patch", StringComparison.OrdinalIgnoreCase) >= 0);
             string asset = Tracks.PickFor(track, names, _gpu == null ? 0 : _gpu.MemoryMb, false);
             if (asset == null) throw new InvalidOperationException("这个 release 里没有可用的包");
 
@@ -1632,7 +1672,24 @@ namespace LarpZhLauncher
 
             string target = TrackRoot(track);
             if (target == null) throw new InvalidOperationException("找不到安装位置");
-            int count = ExtractSmart(file, target);
+            int count;
+            if (!Paths.IsLarpRoot(target))
+            {
+                if (Directory.Exists(target)) throw new InvalidOperationException("安装目录已存在但不完整，请先备份并移走：" + target);
+                string staging = target + ".install-" + Guid.NewGuid().ToString("N");
+                try {
+                    count = ExtractSmart(file, staging);
+                    if (!Paths.IsLarpRoot(staging)) throw new InvalidOperationException("发行包缺少 bin/larp.exe");
+                    File.WriteAllText(Path.Combine(staging, ".gbt-track"), track.Id);
+                    Paths.SaveGameDir(staging, _gameDir);
+                    Directory.Move(staging, target);
+                } finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+            }
+            else
+            {
+                count = ExtractSmart(file, target);
+                File.WriteAllText(Path.Combine(target, ".gbt-track"), track.Id);
+            }
             try { File.Delete(file); } catch { }
             return track.Name + " " + newest.Tag + " → " + count + " 个文件";
         }
@@ -2091,6 +2148,7 @@ namespace LarpZhLauncher
                     }
                     Launch(action == "launch-s");
                     break;
+                case "auto-path": Paths.WriteConfig("manual_game", ""); Paths.WriteConfig("manual_root", ""); _larpRoot = null; Detect(); Rebuild(); break;
                 case "choose": OpenFolder("game"); break;
                 case "relocate": OpenFolder("larp"); break;
                 case "heap": ShowHeapDialog(); break;
@@ -2442,14 +2500,32 @@ namespace LarpZhLauncher
 
         void OpenFolder(string purpose)
         {
-            var dialog = new DialogPage();
-            dialog.Mode = "folder";
-            dialog.Purpose = purpose;
-            dialog.Title = purpose == "game" ? "选择游戏目录" : "重新定位兼容层";
-            string seed = purpose == "game" && _gameDir != null && Directory.Exists(_gameDir) ? _gameDir : _larpRoot;
-            if (string.IsNullOrEmpty(seed)) seed = Environment.CurrentDirectory;
-            dialog.Path = seed;
-            OpenDialog(dialog);
+            using (var picker = new FolderBrowserDialog())
+            {
+                picker.Description = purpose == "game" ? "选择游戏本体目录" : "选择当前线路运行时目录";
+                picker.ShowNewFolderButton = false;
+                picker.SelectedPath = (purpose == "game" ? _gameDir : _larpRoot) ?? Paths.ExeDir;
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                string path = picker.SelectedPath;
+                if (purpose == "game")
+                {
+                    if (!Paths.HasGame(path)) { ShowMessage("路径无效", "找不到 " + AppInfo.GameExe); return; }
+                    Paths.WriteConfig("manual_game", path);
+                    Paths.SaveGameDir(_larpRoot, path);
+                    _gameDir = path;
+                }
+                else
+                {
+                    if (!Paths.IsLarpRoot(path)) { ShowMessage("路径无效", "找不到 bin/larp.exe"); return; }
+                    string id = Paths.TrackIdentity(path);
+                    if (id == null) { ShowMessage("无法识别线路", "请使用对应线路的标准目录名，或重新安装该线路。"); return; }
+                    Paths.WriteConfig("manual_root", path);
+                    _larpRoot = path;
+                    _trackId = id;
+                    Paths.WriteConfig("track", id);
+                }
+                Rebuild();
+            }
         }
 
         void FolderEnter(int index)
@@ -2545,7 +2621,9 @@ namespace LarpZhLauncher
         /// <summary>启动前静默检查四条上游；有更新就弹窗问，没有就直接启动。</summary>
         void LaunchAnyway(string trackId)
         {
-            if (_updateBusy) return;
+            if (_updateBusy || _process != null) return;
+            if (!Paths.HasGame(_gameDir)) { OpenFolder("game"); if (!Paths.HasGame(_gameDir)) return; }
+            if (!TrackInstalled(Tracks.ById(trackId))) { UpdateThenLaunch(trackId); return; }
             _updateBusy = true;
             _pendingLaunchTrack = trackId;
 
@@ -2771,7 +2849,8 @@ namespace LarpZhLauncher
                 catch (Exception ex)
                 {
                     BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "✗ " + project + "：" + ex.Message); }));
-                    System.Threading.Thread.Sleep(1500);
+                    BeginInvoke(new Action(delegate() { _updateBusy = false; _dialog = null; Rebuild(); ShowResult("安装或更新失败", ex.Message); }));
+                    return;
                 }
 
                 BeginInvoke(new Action(delegate()
@@ -2993,7 +3072,6 @@ namespace LarpZhLauncher
         {
             if (_process != null) return;
 
-            Detect();
             if (_larpRoot == null)
             {
                 ShowMessage("启动游戏", "还没找到 Larp 运行时（bin 目录里的 larp.exe）。请先把本程序放到 Larp 文件夹旁边。");
