@@ -122,16 +122,16 @@ namespace LarpZhLauncher
             lock (RouteLock)
             {
                 string proxy = Paths.ReadConfig("github_proxy") ?? "";
-                if (cachedRoutes != null && cachedProxy == proxy && DateTime.UtcNow < routesUntil)
+                // 一次运行只测一次：配置不变就一直复用
+                if (cachedRoutes != null && cachedProxy == proxy)
                     return new List<Endpoint>(cachedRoutes);
                 var routes = Endpoints(proxy);
-                SpeedTest(routes, 5000);
+                SpeedTest(routes, 4000);
                 routes.Sort(delegate(Endpoint a, Endpoint b) {
                     return (a.Ok ? a.ElapsedMs : int.MaxValue).CompareTo(b.Ok ? b.ElapsedMs : int.MaxValue);
                 });
                 cachedRoutes = routes;
                 cachedProxy = proxy;
-                routesUntil = DateTime.UtcNow.AddMinutes(5);
                 return new List<Endpoint>(routes);
             }
         }

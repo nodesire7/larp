@@ -700,39 +700,71 @@ namespace LarpZhLauncher
 
     internal static class FrameComponents
     {
-        // Only official GitHub release assets; require the API's SHA256 digest.
+        /// <summary>
+        /// 把 DLSS FG / DittoSR 的 DLL 放进线路目录。
+        /// 已有合法 DLL 就直接返回（不发任何请求）；否则用 atom + 资产列表定位包，走测速源下载。
+        /// 不走 api.github.com（那台机器上常被 403）。
+        /// </summary>
         public static void Sync(string root, bool ditto)
         {
+            if (string.IsNullOrEmpty(root)) return;
+
             string repo = ditto ? "Vancete/DittoSR" : "larpcity/larp";
             string leaf = ditto ? "amd_fidelityfx_dx12.dll" : "nvngx_dlssg.dll";
             string folder = Path.Combine(root, "bin", ditto ? "dittosr" : "dlss");
             string dest = Path.Combine(folder, leaf);
-            string json;
-            json = Updater.ReleaseJson(repo, "/latest");
-            string tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
-            if (tag.Length == 0) throw new IOException("无法读取组件版本");
-            string asset = ditto ? "DittoSR.zip" : "larp-" + tag + "-windows-FULL.zip";
-            string pattern = "\"name\"\\s*:\\s*\"" + Regex.Escape(asset) + "\"(?:(?!\"browser_download_url\").)*?\"digest\"\\s*:\\s*\"sha256:([a-fA-F0-9]{64})\"(?:(?!\"browser_download_url\").)*?\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"";
-            Match m = Regex.Match(json, pattern, RegexOptions.Singleline);
-            string url = "https://github.com/" + repo + "/releases/download/" + tag + "/" + asset;
-            if (!m.Success || m.Groups[2].Value != url) throw new IOException("组件发行包或可信 SHA256 不可用");
-            string stamp = Path.Combine(folder, ".gbt-" + leaf + ".version");
-            string digest = m.Groups[1].Value;
-            if (File.Exists(dest) && File.Exists(stamp) && File.ReadAllText(stamp) == digest + "|" + Updater.Hash(dest)) return;
-            Directory.CreateDirectory(folder);
+
+            // 已经有了就不动（FULL 包里本来就带 nvngx_dlssg.dll）
+            if (File.Exists(dest))
+            {
+                try { Updater.VerifyPe(dest); return; } catch { }
+            }
+
+            Endpoint best = Updater.BestRoute();
+            if (best == null) throw new IOException("没有可用的下载源");
+
+            List<UpstreamRelease> releases = Updater.FetchReleases(repo, best, 20000);
+            UpstreamRelease newest = Updater.Newest(releases);
+            if (newest == null) throw new IOException("无法读取组件版本");
+
+            List<string> names = Updater.FetchAssetNames(best, repo, newest.Tag, 20000);
+            string asset = null;
+            if (ditto)
+            {
+                foreach (string name in names)
+                    if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) { asset = name; break; }
+            }
+            else
+            {
+                asset = Tracks.PickFor(Tracks.ById("nvidia"), names, 0, true);
+            }
+            if (asset == null) throw new IOException("发行包里没有可用文件");
+
+            string url = "https://github.com/" + repo + "/releases/download/" + newest.Tag + "/" + asset;
             string temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".zip");
             string staged = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                Updater.DownloadVerified(url, temp, digest, 180000, null);
-                if (!string.Equals(Updater.Hash(temp), digest, StringComparison.OrdinalIgnoreCase)) throw new IOException("组件包 SHA256 校验失败");
+                Exception last = null;
+                foreach (Endpoint route in Updater.Routes())
+                {
+                    try { Updater.Download(route, url, temp, 180000, null); last = null; break; }
+                    catch (Exception ex) { last = ex; try { File.Delete(temp); } catch { } }
+                }
+                if (last != null) throw new IOException("下载失败：" + last.Message);
+
+                Directory.CreateDirectory(folder);
                 using (var zip = ZipFile.OpenRead(temp))
                 {
                     ZipArchiveEntry selected = null;
                     foreach (var entry in zip.Entries)
                     {
                         string name = entry.FullName.Replace('\\', '/');
-                        if (ditto ? (name == "build/" + leaf || name == leaf) : name.EndsWith("/bin/dlss/" + leaf, StringComparison.OrdinalIgnoreCase) || name == "bin/dlss/" + leaf)
+                        if (ditto
+                            ? (name.EndsWith("/build/" + leaf, StringComparison.OrdinalIgnoreCase)
+                               || name.EndsWith("build/" + leaf, StringComparison.OrdinalIgnoreCase)
+                               || name == leaf)
+                            : name.EndsWith("/bin/dlss/" + leaf, StringComparison.OrdinalIgnoreCase) || name == "bin/dlss/" + leaf)
                         {
                             if (selected != null) throw new IOException("组件包内存在重复 DLL");
                             selected = entry;
@@ -741,10 +773,11 @@ namespace LarpZhLauncher
                     if (selected == null) throw new IOException("发行包未包含 " + leaf);
                     selected.ExtractToFile(staged, false);
                 }
+
                 Updater.VerifyPe(staged);
                 if (File.Exists(dest)) File.Replace(staged, dest, dest + ".gbt-backup", true);
                 else File.Move(staged, dest);
-                File.WriteAllText(stamp, digest + "|" + Updater.Hash(dest));
+                File.WriteAllText(Path.Combine(folder, ".gbt-" + leaf + ".version"), newest.Tag, new UTF8Encoding(false));
             }
             finally
             {
@@ -2814,7 +2847,6 @@ namespace LarpZhLauncher
             var worker = new System.Threading.Thread(delegate()
             {
                 bool newer = false;
-                SyncFrameComponents(TrackRoot(track));
                 try
                 {
                     Endpoint best = Updater.BestRoute();
@@ -3253,6 +3285,15 @@ namespace LarpZhLauncher
             _larpRoot = root;
             Paths.SaveLarpRoot(root);
             Launch(_seriesS);
+
+            // 组件（DLSS FG / DittoSR）放到启动之后在后台补齐，绝不挡启动
+            string syncRoot = root;
+            var sync = new System.Threading.Thread(delegate()
+            {
+                try { SyncFrameComponents(syncRoot); } catch { }
+            });
+            sync.IsBackground = true;
+            sync.Start();
         }
 
         void Launch(bool seriesS)
@@ -3437,6 +3478,11 @@ namespace LarpZhLauncher
                     string version = Updater.CurrentVersion(args.Length > 1 ? args[1] : null, out channel);
                     string target = args.Length > 2 ? args[2] : Path.Combine(Path.GetTempPath(), "larp-version.txt");
                     File.WriteAllText(target, "version=" + version + " channel=" + channel + "\n", new UTF8Encoding(false));
+                    return;
+                }
+                if (args[0] == "--diag")
+                {
+                    Diag(args.Length > 1 ? args[1] : null);
                     return;
                 }
                 if (args[0] == "--check-update") { CheckUpdate(args.Length > 1 ? args[1] : null); return; }
@@ -3630,6 +3676,44 @@ namespace LarpZhLauncher
         static void WriteReport(StringBuilder report, string outFile)
         {
             string target = string.IsNullOrEmpty(outFile) ? Path.Combine(Path.GetTempPath(), "larp-update.txt") : outFile;
+            File.WriteAllText(target, report.ToString(), new UTF8Encoding(false));
+        }
+
+        /// <summary>诊断：测速是否只跑一次、代理是否落地、组件能否装进线路目录。</summary>
+        static void Diag(string outFile)
+        {
+            var report = new StringBuilder();
+            string root = Paths.FindLarpRoot();
+            report.AppendLine("root=" + (root ?? "(none)"));
+
+            var first = Stopwatch.StartNew();
+            Endpoint best = Updater.BestRoute();
+            first.Stop();
+            report.AppendLine("best=" + (best == null ? "(none)" : best.Name + " " + best.ElapsedMs + " ms"));
+            report.AppendLine("first-call=" + first.ElapsedMilliseconds + " ms");
+
+            var second = Stopwatch.StartNew();
+            Endpoint again = Updater.BestRoute();
+            second.Stop();
+            report.AppendLine("second-call=" + second.ElapsedMilliseconds + " ms (" + (again == null ? "none" : again.Name) + ")");
+
+            if (root != null)
+            {
+                foreach (bool ditto in new bool[] { false, true })
+                {
+                    var watch = Stopwatch.StartNew();
+                    string line;
+                    try { FrameComponents.Sync(root, ditto); line = "ok"; }
+                    catch (Exception ex) { line = "failed: " + ex.Message; }
+                    watch.Stop();
+                    string leaf = ditto ? "amd_fidelityfx_dx12.dll" : "nvngx_dlssg.dll";
+                    string dest = Path.Combine(root, "bin", ditto ? "dittosr" : "dlss", leaf);
+                    report.AppendLine((ditto ? "dittosr=" : "dlssfg=") + line
+                        + "  " + watch.ElapsedMilliseconds + " ms  present=" + File.Exists(dest));
+                }
+            }
+
+            string target = string.IsNullOrEmpty(outFile) ? Path.Combine(Path.GetTempPath(), "larp-diag.txt") : outFile;
             File.WriteAllText(target, report.ToString(), new UTF8Encoding(false));
         }
 
