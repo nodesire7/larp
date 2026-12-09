@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.2.0")]
-[assembly: AssemblyFileVersion("2.2.2.0")]
+[assembly: AssemblyVersion("2.2.3.0")]
+[assembly: AssemblyFileVersion("2.2.3.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.2";
+        public const string Version = "2.2.3";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1283,6 +1283,10 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("继续更新", "", "dlg:apply"));
                 _rows.Add(Row.Item("取消", "", "dlg:cancel"));
             }
+            else if (dialog.Mode == "progress")
+            {
+                _rows.Add(Row.Hint("请稍候…"));
+            }
             else if (dialog.Mode == "trainer")
             {
                 _rows.Add(Row.Item("更新", "", "dlg:trainer-yes"));
@@ -1582,6 +1586,11 @@ namespace LarpZhLauncher
         /// <summary>一条上游：取最新一次发布 -> 按上游文件名下载 -> 覆盖到对应目录。</summary>
         string UpdateOne(TrackInfo track)
         {
+            return UpdateOne(track, null);
+        }
+
+        string UpdateOne(TrackInfo track, Action<long, long> progress)
+        {
             List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
             Endpoint best = Updater.SpeedTest(endpoints, 8000);
             if (best == null) throw new InvalidOperationException("所有下载源都不可达");
@@ -1596,7 +1605,7 @@ namespace LarpZhLauncher
 
             newest.AssetName = asset;
             string file = Path.Combine(Path.GetTempPath(), asset);
-            Updater.Download(best, newest.UpdateUrl, file, 600000, null);
+            Updater.Download(best, newest.UpdateUrl, file, 600000, progress);
 
             if (track.Id == "trainer")
             {
@@ -1614,14 +1623,14 @@ namespace LarpZhLauncher
                     copied++;
                 }
                 try { File.Delete(file); } catch { }
-                return "修改器 " + newest.Tag + " → " + copied + " 条线路的 mods\\";
+                return "修改器 " + newest.Tag + " → " + copied + " 条线路";
             }
 
             string target = TrackRoot(track);
             if (target == null) throw new InvalidOperationException("找不到安装位置");
             int count = ExtractSmart(file, target);
             try { File.Delete(file); } catch { }
-            return track.Name + " " + newest.Tag + " → " + count + " 个文件 → " + target;
+            return track.Name + " " + newest.Tag + " → " + count + " 个文件";
         }
 
 
@@ -2503,47 +2512,80 @@ namespace LarpZhLauncher
         // ------------------------------------------------------------ 动作
 
 
+        void ShowProgress(string title, params string[] lines)
+        {
+            if (_dialog == null || _dialog.Mode != "progress")
+            {
+                var dialog = new DialogPage();
+                dialog.Mode = "progress";
+                dialog.Title = title;
+                foreach (string line in lines) dialog.Body.Add(line);
+                OpenDialog(dialog);
+                return;
+            }
+
+            _dialog.Title = title;
+            _dialog.Body.Clear();
+            foreach (string line in lines) _dialog.Body.Add(line);
+            Rebuild();
+        }
+
+        void ProgressLine(string line)
+        {
+            if (_dialog == null || _dialog.Mode != "progress") return;
+            _dialog.Body.Add(line);
+            Rebuild();
+        }
+
         /// <summary>启动前静默检查四条上游；有更新就弹窗问，没有就直接启动。</summary>
         void LaunchAnyway(string trackId)
         {
-            _pendingLaunchTrack = trackId;
             if (_updateBusy) return;
             _updateBusy = true;
-            _updateNote = "正在检查上游更新…";
-            Rebuild();
+            _pendingLaunchTrack = trackId;
+            ShowProgress("检查上游更新", "正在测速…");
 
             var worker = new System.Threading.Thread(delegate()
             {
                 var outdated = new List<string>();
-                string error = null;
                 try
                 {
                     List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
                     Endpoint best = Updater.SpeedTest(endpoints, 8000);
-                    if (best == null) error = "所有下载源都不可达";
-                    else
+                    if (best == null)
                     {
-                        foreach (TrackInfo track in Tracks.All)
+                        BeginInvoke(new Action(delegate()
                         {
-                            try
-                            {
-                                List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
-                                UpstreamRelease newest = Updater.Newest(releases);
-                                if (newest == null) continue;
-                                if (!HasTag(track, newest.Tag)) outdated.Add(track.Id);
-                            }
-                            catch { }
+                            _updateBusy = false;
+                            _dialog = null;
+                            Rebuild();
+                            LaunchTrack(trackId);
+                        }));
+                        return;
+                    }
+
+                    foreach (TrackInfo track in Tracks.All)
+                    {
+                        string name = track.Project;
+                        BeginInvoke(new Action(delegate() { ShowProgress("检查上游更新", "正在检查 " + name + "…"); }));
+                        try
+                        {
+                            List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
+                            UpstreamRelease newest = Updater.Newest(releases);
+                            if (newest != null && !HasTag(track, newest.Tag)) outdated.Add(track.Id);
                         }
+                        catch { }
                     }
                 }
-                catch (Exception ex) { error = ex.Message; }
+                catch { }
 
                 BeginInvoke(new Action(delegate()
                 {
                     _updateBusy = false;
                     if (outdated.Count == 0)
                     {
-                        _updateNote = error == null ? "已是最新" : error;
+                        _dialog = null;
+                        Rebuild();
                         LaunchTrack(trackId);
                         return;
                     }
@@ -2554,7 +2596,7 @@ namespace LarpZhLauncher
                     foreach (string id in outdated)
                     {
                         TrackInfo track = Tracks.ById(id);
-                        dialog.Body.Add(track.Name + "  " + LatestTagOf(id) + "（当前 " + InstalledTagOf(track) + "）");
+                        dialog.Body.Add(track.Project + "：" + TitleOf(track));
                     }
                     OpenDialog(dialog);
                 }));
@@ -2616,8 +2658,7 @@ namespace LarpZhLauncher
         {
             if (_updateBusy) return;
             _updateBusy = true;
-            _updateNote = "正在检查修改器…";
-            Rebuild();
+            ShowProgress("检查修改器", "正在测速…");
 
             TrackInfo trainer = Tracks.ById("trainer");
             var worker = new System.Threading.Thread(delegate()
@@ -2629,6 +2670,8 @@ namespace LarpZhLauncher
                     List<Endpoint> endpoints = Updater.Endpoints(Paths.ReadConfig("github_proxy"));
                     Endpoint best = Updater.SpeedTest(endpoints, 8000);
                     if (best == null) throw new InvalidOperationException("所有下载源都不可达");
+
+                    BeginInvoke(new Action(delegate() { ShowProgress("检查修改器", "正在读取上游版本…"); }));
                     List<UpstreamRelease> releases = Updater.FetchReleases(trainer.Repo, best, 20000);
                     UpstreamRelease newest = Updater.Newest(releases);
                     if (newest == null) throw new InvalidOperationException("没有拿到发行版");
@@ -2639,7 +2682,7 @@ namespace LarpZhLauncher
                     BeginInvoke(new Action(delegate()
                     {
                         _updateBusy = false;
-                        _updateNote = "检查失败";
+                        _dialog = null;
                         Rebuild();
                         ShowResult("修改器", "检查失败：" + ex.Message);
                     }));
@@ -2651,11 +2694,11 @@ namespace LarpZhLauncher
                     _updateBusy = false;
                     if (installed.Length == 0)
                     {
-                        RunTrainerInstall("修改器未安装，正在安装 " + latest + "…");
+                        RunTrainerInstall("正在安装 " + latest + "…");
                     }
                     else if (string.Equals(installed, latest, StringComparison.OrdinalIgnoreCase))
                     {
-                        _updateNote = "修改器已是最新";
+                        _dialog = null;
                         Rebuild();
                         ShowResult("修改器", "已是最新：" + installed);
                     }
@@ -2666,7 +2709,6 @@ namespace LarpZhLauncher
                         dialog.Title = "修改器有新版本";
                         dialog.Body.Add("当前 " + installed + "，最新 " + latest + "。");
                         dialog.Body.Add("现在更新吗？");
-
                         OpenDialog(dialog);
                     }
                 }));
@@ -2679,22 +2721,43 @@ namespace LarpZhLauncher
         void UpdateAllThenLaunch(string trackId)
         {
             _updateBusy = true;
-            _updateNote = "正在更新上游…";
-            Rebuild();
+            ShowProgress("正在更新", "准备中…");
 
             var worker = new System.Threading.Thread(delegate()
             {
-                var report = new List<string>();
                 foreach (TrackInfo track in Tracks.All)
                 {
-                    try { report.Add(UpdateOne(track)); }
-                    catch (Exception ex) { report.Add(track.Name + " 失败：" + ex.Message); }
+                    string name = track.Project;
+                    BeginInvoke(new Action(delegate() { ShowProgress("正在更新", "正在更新 " + name + "…"); }));
+
+                    int lastPercent = -1;
+                    try
+                    {
+                        string result = UpdateOne(track, delegate(long done, long total)
+                        {
+                            if (total <= 0) return;
+                            int percent = (int)(done * 100 / total);
+                            if (percent == lastPercent) return;
+                            lastPercent = percent;
+                            BeginInvoke(new Action(delegate()
+                            {
+                                ShowProgress("正在更新", "正在更新 " + name + "…  " + percent + "%");
+                            }));
+                        });
+                        string line = "✓ " + result;
+                        BeginInvoke(new Action(delegate() { ProgressLine(line); }));
+                    }
+                    catch (Exception ex)
+                    {
+                        string line = "✗ " + name + "：" + ex.Message;
+                        BeginInvoke(new Action(delegate() { ProgressLine(line); }));
+                    }
                 }
 
                 BeginInvoke(new Action(delegate()
                 {
                     _updateBusy = false;
-                    _updateNote = "更新完成";
+                    _dialog = null;
                     Rebuild();
                     if (trackId != null) LaunchTrack(trackId);
                 }));
@@ -2706,21 +2769,36 @@ namespace LarpZhLauncher
         void RunTrainerInstall(string note)
         {
             _updateBusy = true;
-            _updateNote = note;
-            _dialog = null;
-            Rebuild();
+            ShowProgress("更新修改器", note.Length > 0 ? note : "正在下载…");
 
             TrackInfo trainer = Tracks.ById("trainer");
             var worker = new System.Threading.Thread(delegate()
             {
                 string result;
-                try { result = "已更新\n" + UpdateOne(trainer); }
-                catch (Exception ex) { result = "更新失败：" + ex.Message; }
+                int lastPercent = -1;
+                try
+                {
+                    result = "已更新 " + UpdateOne(trainer, delegate(long done, long total)
+                    {
+                        if (total <= 0) return;
+                        int percent = (int)(done * 100 / total);
+                        if (percent == lastPercent) return;
+                        lastPercent = percent;
+                        BeginInvoke(new Action(delegate()
+                        {
+                            ShowProgress("更新修改器", "正在下载… " + percent + "%");
+                        }));
+                    });
+                }
+                catch (Exception ex)
+                {
+                    result = "更新失败：" + ex.Message;
+                }
 
                 BeginInvoke(new Action(delegate()
                 {
                     _updateBusy = false;
-                    _updateNote = result.Replace("已更新\n", "");
+                    _dialog = null;
                     Rebuild();
                     ShowResult("修改器", result);
                 }));
