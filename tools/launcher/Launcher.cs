@@ -1379,6 +1379,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Item("导出运行日志", "写入 logs 目录", "export"));
             TrackInfo trainerTrack = Tracks.ById("trainer");
             AddTitleRow(trainerTrack.Project + " [修改器]", TitleOf(trainerTrack), "trainer");
+            _rows.Add(Row.Item("车辆及模型列表修复", "可选 · 12.09", "trainer-hotfix"));
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
 
@@ -1861,6 +1862,7 @@ namespace LarpZhLauncher
             if (track.Id == "trainer")
             {
                 Updater.VerifyPe(file);
+                RemoveTrainerHotfix();
                 int copied = 0;
                 foreach (TrackInfo other in Tracks.All)
                 {
@@ -2363,6 +2365,7 @@ namespace LarpZhLauncher
                 case "log": _page = Page.Log; Rebuild(); break;
                 case "export": ExportLog(); break;
                 case "trainer": TrainerCommand(); break;
+                case "trainer-hotfix": TrainerHotfixCommand(); break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
                 case "about": _page = Page.About; Rebuild(); break;
             }
@@ -2966,6 +2969,113 @@ namespace LarpZhLauncher
         }
 
         /// <summary>主界面上的“安装 / 更新修改器”：没装就装，有新版本先问。</summary>
+        // Optional data workaround; worldsmith by worldsmithh (GPL-3.0-or-later).
+        static readonly string[] HotfixNames = ("animals.tsv appearance.txt emotes.tsv ipl-names.tsv liveries.tsv names.txt names2.txt ped-models.tsv prop-catalogue.tsv property-names.tsv props.txt unique-variants.tsv vehicle-names.txt vehicle-presets.tsv vehicle-slots.tsv vehicles.txt wardrobe.txt weapon-models.txt weapon-presets.txt").Split(' ');
+        const string HotfixDllHash = "B2B2F15FEC4677BBEB984B124B8EA81C2DAEF38562C70DD67ADC1DFA87231456";
+        const string HotfixZipHash = "FDFF0A16236282BE24EC93E9F979DFF326AF84A4D6D8B02BB3B200B237B8F791";
+        static string HotfixHash(string path)
+        {
+            using (var stream = File.OpenRead(path))
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+        }
+        static string HotfixDir()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "worldsmith");
+        }
+        static void RemoveTrainerHotfix()
+        {
+            string dir = HotfixDir(), marker = Path.Combine(dir, "gbt-data-hotfix.manifest");
+            if (!File.Exists(marker)) return;
+            var owned = new Dictionary<string,string>();
+            foreach (string line in File.ReadAllLines(marker))
+            {
+                string[] pair = line.Split('|');
+                if (pair.Length != 2 || Array.IndexOf(HotfixNames, pair[0]) < 0 || !Regex.IsMatch(pair[1], "^[A-F0-9]{64}$"))
+                    throw new IOException("修复清单异常，请手动检查：" + marker);
+                owned.Add(pair[0], pair[1]);
+            }
+            foreach (var pair in owned)
+            {
+                string p = Path.Combine(dir, pair.Key);
+                if (File.Exists(p) && HotfixHash(p) != pair.Value)
+                    throw new IOException("修复文件已被修改，请先手动备份：" + p);
+            }
+            foreach (var pair in owned) File.Delete(Path.Combine(dir, pair.Key));
+            File.Delete(marker);
+        }
+        void TrainerHotfixCommand()
+        {
+            if (_updateBusy || _process != null) return;
+            try
+            {
+                string dir = HotfixDir(), marker = Path.Combine(dir, "gbt-data-hotfix.manifest");
+                if (File.Exists(marker))
+                {
+                    if (MessageBox.Show("撤销临时数据修复？", "WorldSmith", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    { RemoveTrainerHotfix(); ShowResult("修改器修复", "已撤销"); }
+                    return;
+                }
+                int found = 0;
+                foreach (TrackInfo track in Tracks.All)
+                {
+                    if (track.Id == "trainer") continue;
+                    string root = TrackRoot(track);
+                    if (root == null) continue;
+                    string dll = Path.Combine(root, "mods", "worldsmith.dll");
+                    if (!File.Exists(dll)) continue;
+                    if (HotfixHash(dll) != HotfixDllHash)
+                        throw new IOException("存在其他版本修改器，共享数据目录不适合应用此修复。");
+                    found++;
+                }
+                if (found == 0) throw new IOException("未检测到受影响的修改器 DLL。");
+                if (MessageBox.Show("应用实验性数据修复？请选择已下载的修复 ZIP。不会替换 DLL 或存档。worldsmith by worldsmithh", "WorldSmith", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                using (var picker = new OpenFileDialog())
+                {
+                    picker.Filter = "WorldSmith 修复包 (*.zip)|*.zip";
+                    if (picker.ShowDialog() != DialogResult.OK) return;
+                    if (HotfixHash(picker.FileName) != HotfixZipHash) throw new IOException("修复包 SHA256 不匹配。");
+                    Directory.CreateDirectory(dir);
+                    foreach (string name in HotfixNames)
+                        if (File.Exists(Path.Combine(dir, name))) throw new IOException("已有外置数据，不覆盖：" + name);
+                    string stage = Path.Combine(dir, "gbt-stage-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(stage);
+                    var installed = new List<string>();
+                    try
+                    {
+                        var manifest = new List<string>();
+                        using (var zip = ZipFile.OpenRead(picker.FileName))
+                        {
+                            foreach (string name in HotfixNames)
+                            {
+                                var entry = zip.GetEntry(name);
+                                if (entry == null || entry.Length <= 0 || entry.Length > 4000000) throw new IOException("数据文件异常：" + name);
+                                string p = Path.Combine(stage, name);
+                                entry.ExtractToFile(p);
+                                new UTF8Encoding(false, true).GetString(File.ReadAllBytes(p));
+                                manifest.Add(name + "|" + HotfixHash(p));
+                            }
+                        }
+                        foreach (string name in HotfixNames)
+                        {
+                            File.Move(Path.Combine(stage, name), Path.Combine(dir, name));
+                            installed.Add(name);
+                        }
+                        File.WriteAllLines(marker, manifest.ToArray());
+                    }
+                    catch
+                    {
+                        foreach (string name in installed) File.Delete(Path.Combine(dir, name));
+                        File.Delete(marker);
+                        throw;
+                    }
+                    finally { Directory.Delete(stage, true); }
+                }
+                ShowResult("修改器修复", "已部署 19 个数据文件，请启动游戏验证。再次点击可撤销。");
+            }
+            catch (Exception ex) { ShowResult("修改器修复", ex.Message); }
+        }
+
         void TrainerCommand()
         {
             if (_updateBusy) return;
