@@ -112,6 +112,62 @@ namespace LarpZhLauncher
             return list;
         }
 
+        static readonly object RouteLock = new object();
+        static List<Endpoint> cachedRoutes;
+        static DateTime routesUntil;
+        static string cachedProxy;
+
+        public static List<Endpoint> Routes()
+        {
+            lock (RouteLock)
+            {
+                string proxy = Paths.ReadConfig("github_proxy") ?? "";
+                if (cachedRoutes != null && cachedProxy == proxy && DateTime.UtcNow < routesUntil)
+                    return new List<Endpoint>(cachedRoutes);
+                var routes = Endpoints(proxy);
+                SpeedTest(routes, 5000);
+                routes.Sort(delegate(Endpoint a, Endpoint b) {
+                    return (a.Ok ? a.ElapsedMs : int.MaxValue).CompareTo(b.Ok ? b.ElapsedMs : int.MaxValue);
+                });
+                cachedRoutes = routes;
+                cachedProxy = proxy;
+                routesUntil = DateTime.UtcNow.AddMinutes(5);
+                return new List<Endpoint>(routes);
+            }
+        }
+
+        public static Endpoint BestRoute()
+        {
+            foreach (Endpoint route in Routes()) if (route.Ok) return route;
+            return null;
+        }
+
+        // Release digests must originate from GitHub HTTPS, not an untrusted mirror.
+        public static string ReleaseJson(string repo, string suffix)
+        {
+            if (!Regex.IsMatch(repo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
+                throw new ArgumentException("Invalid repository");
+            return GetText("https://api.github.com/repos/" + repo + "/releases" + suffix, 15000);
+        }
+
+        public static void DownloadVerified(string url, string file, string digest, int timeoutMs, Action<long,long> progress)
+        {
+            if (!Regex.IsMatch(digest ?? "", @"^[a-fA-F0-9]{64}$")) throw new IOException("缺少可信 SHA256");
+            Exception last = null;
+            foreach (Endpoint route in Routes())
+            {
+                try
+                {
+                    Download(route, url, file, timeoutMs, progress);
+                    if (!string.Equals(Hash(file), digest, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("SHA256 校验失败");
+                    return;
+                }
+                catch (Exception ex) { last = ex; try { File.Delete(file); } catch { } }
+            }
+            throw new IOException("所有下载源均失败", last);
+        }
+
         /// <summary>并发测速：每个源拉一次 atom，用时最短且成功的胜出。</summary>
         public static Endpoint SpeedTest(List<Endpoint> endpoints, int timeoutMs)
         {
