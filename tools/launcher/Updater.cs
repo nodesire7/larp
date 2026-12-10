@@ -827,7 +827,7 @@ namespace LarpZhLauncher
             }
         }
 
-        static string GetText(string url, int timeoutMs)
+        internal static string GetText(string url, int timeoutMs)
         {
             byte[] bytes = GetBytes(url, timeoutMs);
             return Encoding.UTF8.GetString(bytes);

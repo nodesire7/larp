@@ -101,7 +101,8 @@ $cscArgs = @(
     $source,
     $fontSource,
     $updaterSource,
-    $tracksSource
+    $tracksSource,
+    (Join-Path $here 'LauncherPackages.cs')
 )
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) {

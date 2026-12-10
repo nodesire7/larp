@@ -36,14 +36,15 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using System.Threading.Tasks;
 
 [assembly: AssemblyTitle("GTA6 中文启动器")]
 [assembly: AssemblyDescription("larp 简体中文整合包 - 独立启动器（GPL-3.0-or-later）")]
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.17.0")]
-[assembly: AssemblyFileVersion("2.2.17.0")]
+[assembly: AssemblyVersion("2.2.18.0")]
+[assembly: AssemblyFileVersion("2.2.18.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +56,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.17";
+        public const string Version = "2.2.18";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -615,7 +616,19 @@ namespace LarpZhLauncher
 
     internal static class LauncherSelfUpdate
     {
-        public static string Prepare()
+        public static LauncherPackage Check()
+        {
+            // The fork also publishes data hotfixes. If latest points at one, search
+            // stable launcher releases by their actual executable asset.
+            try
+            {
+                var package = LauncherPackage.Latest("nodesire7/larp", true);
+                return new Version(package.Tag.Substring(1)) > new Version(AppInfo.Version) ? package : null;
+            }
+            catch (Exception) { return CheckReleaseList(); }
+        }
+
+        static LauncherPackage CheckReleaseList()
         {
             Version latest = new Version(AppInfo.Version);
             string url = null;
@@ -656,12 +669,16 @@ namespace LarpZhLauncher
             }
             if (url == null) return null;
             if (digest == null || !Regex.IsMatch(digest, @"^sha256:[a-fA-F0-9]{64}$")) throw new IOException("最新版启动器缺少可信 SHA256");
+            return new LauncherPackage { Tag = "v" + latest, Url = url, Digest = digest.Substring(7) };
+        }
+
+        public static string Prepare(LauncherPackage package)
+        {
             string staged = Path.Combine(Paths.ExeDir, ".gbt-launcher-" + Guid.NewGuid().ToString("N") + ".exe");
             try
             {
-                Updater.DownloadVerified(url, staged, digest.Substring(7), 30000, null);
-                if (!string.Equals(Updater.Hash(staged), digest.Substring(7), StringComparison.OrdinalIgnoreCase)) throw new IOException("启动器 SHA256 校验失败");
-                if (FileVersionInfo.GetVersionInfo(staged).FileVersion != latest.ToString() + ".0") throw new IOException("启动器版本不匹配");
+                Updater.DownloadVerified(package.Url, staged, package.Digest, 30000, null);
+                if (FileVersionInfo.GetVersionInfo(staged).FileVersion != package.Tag.Substring(1) + ".0") throw new IOException("启动器版本不匹配");
                 return staged;
             }
             catch { try { File.Delete(staged); } catch { } throw; }
@@ -1286,33 +1303,141 @@ namespace LarpZhLauncher
             Activate();
             BringToFront();
             RefreshTitles();
-            CheckLauncherSelfUpdate();
+            if (_page == Page.Main) CheckLauncherSelfUpdate(false);
         }
 
-        void CheckLauncherSelfUpdate()
+        LauncherPackage _launcherOffer;
+        Task<LauncherPackage> _checkingLauncher;
+        bool _manualCheck;
+        bool _packageBusy;
+
+        async void CheckLauncherSelfUpdate(bool manual)
         {
-            var worker = new System.Threading.Thread(delegate()
+            if (_checkingLauncher != null)
             {
-                try
+                _manualCheck |= manual;
+                if (manual) Rebuild();
+                return;
+            }
+            _manualCheck = manual;
+            _checkingLauncher = Task.Run((Func<LauncherPackage>)LauncherSelfUpdate.Check);
+            if (manual) Rebuild();
+            try
+            {
+                _launcherOffer = await _checkingLauncher;
+                if (IsDisposed || Disposing) return;
+                Rebuild();
+                if (_process != null || _updateBusy || _dialog != null || _page != Page.Main) return;
+                if (_launcherOffer != null) OfferLauncherUpdate();
+                else if (_manualCheck) ShowResult("启动器更新", "当前 v" + AppInfo.Version + " 已是最新版本。");
+            }
+            catch (Exception ex)
+            {
+                if (_manualCheck && !IsDisposed && !Disposing && _dialog == null)
+                    ShowResult("无法检查启动器更新", ex.Message);
+            }
+            finally
+            {
+                _checkingLauncher = null;
+                if (!IsDisposed && !Disposing && _page == Page.Main && _dialog == null) Rebuild();
+            }
+        }
+
+        void OfferLauncherUpdate()
+        {
+            var dialog = new DialogPage { Mode = "launcher-update", Title = "发现新版启动器" };
+            dialog.Body.Add("当前 v" + AppInfo.Version + "    最新 " + _launcherOffer.Tag);
+            dialog.Body.Add("现在下载并重启启动器吗？");
+            OpenDialog(dialog);
+        }
+
+        async void ApplyLauncherUpdate()
+        {
+            if (_updateBusy || _process != null || _launcherOffer == null) return;
+            _packageBusy = _updateBusy = true;
+            string staged = null;
+            var offer = _launcherOffer;
+            ShowProgress("更新启动器", "正在下载并校验 " + offer.Tag + "…");
+            try
+            {
+                staged = await Task.Run(() => LauncherSelfUpdate.Prepare(offer));
+                Process.Start(new ProcessStartInfo(staged, "--apply-launcher-update \"" + Application.ExecutablePath + "\" " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
+                staged = null;
+                Close();
+            }
+            catch (Exception ex) { ShowResult("启动器更新失败", ex.Message); }
+            finally
+            {
+                _packageBusy = _updateBusy = false;
+                if (staged != null) try { File.Delete(staged); } catch (IOException) { }
+            }
+        }
+
+        void ChooseMenyooTrack()
+        {
+            if (_updateBusy || _process != null) { ShowMessage("Menyoo DX12", "请等待运行中的任务或游戏结束。"); return; }
+            var dialog = new DialogPage { Mode = "menyoo-tracks", Title = "Menyoo DX12 · 选择线路" };
+            foreach (var track in Tracks.All)
+                if (track.Id != "trainer" && TrackInstalled(track)) dialog.Items.Add(track.Id);
+            if (dialog.Items.Count == 0) dialog.Body.Add("请先安装一条游戏线路。");
+            OpenDialog(dialog);
+        }
+
+        void MenyooOptions(string id)
+        {
+            var track = Tracks.ById(id);
+            if (!TrackInstalled(track)) { ChooseMenyooTrack(); return; }
+            string mods = Path.Combine(TrackRoot(track), "mods");
+            string dll = Path.Combine(mods, Menyoo.Dll);
+            var dialog = new DialogPage { Mode = "menyoo-options", Title = "Menyoo DX12 · " + track.Project, Purpose = id };
+            bool active = File.Exists(dll), off = File.Exists(dll + ".disabled");
+            string tag = Menyoo.InstalledTag(mods);
+            dialog.Body.Add(active ? "已启用 " + tag : off ? "已停用 " + tag : "尚未安装");
+            dialog.Body.Add("单人版，游戏内按 F7 或 RB + 十字键下打开。");
+            dialog.Body.Add("启用时会暂停本线路 mods 中的 WorldSmith，停用后恢复。");
+            if (active || off) dialog.Items.Add(active ? "off" : "on");
+            OpenDialog(dialog);
+        }
+
+        async void ChangeMenyoo(string action, string id)
+        {
+            if (_updateBusy || _process != null) return;
+            var track = Tracks.ById(id);
+            string root = TrackRoot(track);
+            if (!Paths.IsLarpRoot(root)) { ChooseMenyooTrack(); return; }
+            _packageBusy = _updateBusy = true;
+            try
+            {
+                string mods = Path.Combine(root, "mods");
+                if (action == "install")
                 {
-                    string staged = LauncherSelfUpdate.Prepare();
-                    if (staged == null) return;
-                    BeginInvoke(new Action(delegate()
+                    ShowProgress("安装或更新 Menyoo DX12", "正在检查单人修改器正式版…");
+                    var package = await Task.Run(() => LauncherPackage.Latest(Menyoo.Repo, false));
+                    string dll = Path.Combine(mods, Menyoo.Dll);
+                    if (Menyoo.InstalledTag(mods) == package.Tag && File.Exists(Path.Combine(mods, "menyooStuff", "names.json"))
+                        && (File.Exists(dll) || File.Exists(dll + ".disabled")))
                     {
-                        if (_process != null || _updateBusy) { try { File.Delete(staged); } catch { } return; }
-                        if (MessageBox.Show(this, "新版启动器已下载，立即更新并重启？", AppInfo.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) { try { File.Delete(staged); } catch { } return; }
+                        if (!File.Exists(dll)) Menyoo.Switch(mods, true);
+                        ShowResult("Menyoo DX12", track.Project + " 已启用最新单人版 " + package.Tag + "，游戏内按 F7 打开。");
+                        return;
+                    }
+                    ShowProgress("安装或更新 Menyoo DX12", track.Project + " · 正在下载并校验 " + package.Tag + "…");
+                    await Task.Run(delegate
+                    {
+                        string zip = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".zip");
                         try
                         {
-                            Process.Start(new ProcessStartInfo(staged, "--apply-launcher-update \"" + Application.ExecutablePath + "\" " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
-                            Close();
+                            Updater.DownloadVerified(package.Url, zip, package.Digest, 180000, null);
+                            Menyoo.Install(root, zip, package.Tag);
                         }
-                        catch (Exception ex) { ShowMessage("启动器更新失败", ex.Message); }
-                    }));
+                        finally { if (File.Exists(zip)) File.Delete(zip); }
+                    });
                 }
-                catch { }
-            });
-            worker.IsBackground = true;
-            worker.Start();
+                else Menyoo.Switch(mods, action == "on");
+                MenyooOptions(id);
+            }
+            catch (Exception ex) { ShowResult("Menyoo DX12", ex.Message); }
+            finally { _packageBusy = _updateBusy = false; }
         }
 
         protected override void OnResize(EventArgs e)
@@ -1380,6 +1505,9 @@ namespace LarpZhLauncher
             TrackInfo trainerTrack = Tracks.ById("trainer");
             AddTitleRow(trainerTrack.Project + " [修改器]", TitleOf(trainerTrack), "trainer");
             _rows.Add(Row.Item("车辆及模型列表修复", "可选 · 12.09", "trainer-hotfix"));
+            _rows.Add(Row.Item("Menyoo DX12 [修改器]", "单人版 · F7", "menyoo"));
+            _rows.Add(Row.Item("检查启动器更新", _manualCheck && _checkingLauncher != null ? "正在检查…" :
+                _launcherOffer == null ? "v" + AppInfo.Version : "可更新至 " + _launcherOffer.Tag, "launcher-update"));
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
             _rows.Add(Row.Item("关于与二维码", AppInfo.NetDiskText, "about"));
 
@@ -1407,6 +1535,8 @@ namespace LarpZhLauncher
                     return "NVIDIA 驱动默认只给已编译着色器 512 MiB，过场后常报 0x887A0005。这里改成 1024 或 2048 MiB。";
                 case "defender":
                     return "把 cache 里的 pipelines 加进 Defender 排除项：首次编译写 7.5 万个小文件，排除后明显更快。";
+                case "launcher-update": return "检查中文启动器的新版本，确认后下载、校验并重启。";
+                case "menyoo": return "选择一条已安装线路，安装、更新或切换单人修改器。";
                 case "trainer":
                     return "[修改器] WorldSmith：装进每条已装线路的 mods 目录，进游戏按 F8（手柄 RB + 十字键左）打开；修改器自己有新版时会先问你要不要更新。";
                 case "log":
@@ -1511,6 +1641,24 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("添加排除项", "", "dlg:def:add"));
                 _rows.Add(Row.Item("移除排除项", "", "dlg:def:remove"));
                 _rows.Add(Row.Item("取消", "", "dlg:cancel"));
+            }
+            else if (dialog.Mode == "launcher-update")
+            {
+                _rows.Add(Row.Item("下载并重启", "", "dlg:launcher-install"));
+                _rows.Add(Row.Item("稍后再说", "", "dlg:cancel"));
+            }
+            else if (dialog.Mode == "menyoo-tracks")
+            {
+                foreach (string id in dialog.Items)
+                    _rows.Add(Row.Item(Tracks.ById(id).Project, "", "dlg:menyoo-track:" + id));
+                _rows.Add(Row.Item("返回", "", "dlg:cancel"));
+            }
+            else if (dialog.Mode == "menyoo-options")
+            {
+                _rows.Add(Row.Item("安装或更新并启用", "下载官方单人版", "dlg:menyoo-install"));
+                foreach (string action in dialog.Items)
+                    _rows.Add(Row.Item(action == "on" ? "启用" : "停用", "使用已安装文件", "dlg:menyoo-" + action));
+                _rows.Add(Row.Item("返回线路选择", "", "dlg:menyoo-back"));
             }
             else if (dialog.Mode == "assets")
             {
@@ -1883,7 +2031,7 @@ namespace LarpZhLauncher
                     if (root == null || !Paths.IsLarpRoot(root)) continue;
                     string mods = Path.Combine(root, "mods");
                     Directory.CreateDirectory(mods);
-                    File.Copy(file, Path.Combine(mods, "worldsmith.dll"), true);
+                    File.Copy(file, Menyoo.WorldSmithPath(mods), true);
                     File.WriteAllText(Path.Combine(mods, "worldsmith.tag"), newest.Tag, new UTF8Encoding(false));
                     copied++;
                 }
@@ -2253,6 +2401,7 @@ namespace LarpZhLauncher
             switch (keyData)
             {
                 case Keys.Escape:
+                    if (_packageBusy) return true;
                     if (_dialog != null) { CloseDialog(); return true; }
                     if (_page == Page.Main) RequestClose();
                     else { _page = Page.Main; Rebuild(); }
@@ -2376,6 +2525,11 @@ namespace LarpZhLauncher
                 case "defender": ShowDefenderDialog(); break;
                 case "log": _page = Page.Log; Rebuild(); break;
                 case "export": ExportLog(); break;
+                case "launcher-update":
+                    if (_process != null || _updateBusy) { ShowMessage("启动器更新", "请等待运行中的任务或游戏结束。"); break; }
+                    if (_launcherOffer != null) OfferLauncherUpdate(); else CheckLauncherSelfUpdate(true);
+                    break;
+                case "menyoo": ChooseMenyooTrack(); break;
                 case "trainer": TrainerCommand(); break;
                 case "trainer-hotfix": TrainerHotfixCommand(); break;
                 case "docs": Shell(AppInfo.DocsUrl); break;
@@ -2488,6 +2642,10 @@ namespace LarpZhLauncher
         {
             if (_dialog == null) return;
 
+            if (code == "launcher-install") { ApplyLauncherUpdate(); return; }
+            if (code == "menyoo-back") { ChooseMenyooTrack(); return; }
+            if (code.StartsWith("menyoo-track:")) { MenyooOptions(code.Substring("menyoo-track:".Length)); return; }
+            if (code.StartsWith("menyoo-")) { ChangeMenyoo(code.Substring("menyoo-".Length), _dialog.Purpose); return; }
             if (code == "cancel" || code == "ok") { CloseDialog(); return; }
 
             if (code.StartsWith("page:", StringComparison.OrdinalIgnoreCase))
@@ -2816,6 +2974,7 @@ namespace LarpZhLauncher
 
         void RequestClose()
         {
+            if (_packageBusy) return;
             if (_process != null)
             {
                 WindowState = FormWindowState.Minimized;
@@ -3062,7 +3221,7 @@ namespace LarpZhLauncher
                     if (track.Id == "trainer") continue;
                     string trackRoot = TrackRoot(track);
                     if (trackRoot == null) continue;
-                    string dll = Path.Combine(trackRoot, "mods", "worldsmith.dll");
+                    string dll = Menyoo.WorldSmithPath(Path.Combine(trackRoot, "mods"));
                     if (!File.Exists(dll)) continue;
                     if (!LooksLikeWorldsmith(dll))
                         throw new IOException("检测到的不是 worldsmith.dll（PE 校验失败）。");
