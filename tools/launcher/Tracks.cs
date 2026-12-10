@@ -4,7 +4,7 @@
 //   official  gamingwithhomie/larp      官方 NVIDIA 线（本汉化的基线）
 //   amd       iceboerg00/larp-amd       CNF 的 AMD 构建
 //   delusion  DelusionalWizard/DelusionFix  社区修复 + 8GB 低显存优化 + LarpGpuFixer
-//   trainer   worldsmithh/WorldSmithTrainerVI  修改器（worldsmith.dll -> mods\）
+//   trainer   WorldSmith/WorldSmithTrainerVI  修改器（worldsmith.dll -> mods\）
 //
 // 每个线路装在自己目录里（Larp / Larp-AMD / Larp-Delusion），启动器按显卡品牌推荐。
 
@@ -184,8 +184,8 @@ namespace LarpZhLauncher
             },
             new TrackInfo
             {
-                Id = "trainer", Project = "WorldSmith", Name = "修改器", Repo = "worldsmithh/WorldSmithTrainerVI", Folder = "",
-                Targets = GpuVendor.Unknown, Blurb = "worldsmithh/WorldSmithTrainerVI"
+                Id = "trainer", Project = "WorldSmith", Name = "修改器", Repo = "WorldSmith/WorldSmithTrainerVI", Folder = "",
+                Targets = GpuVendor.Unknown, Blurb = "WorldSmith/WorldSmithTrainerVI"
             },
         };
 
