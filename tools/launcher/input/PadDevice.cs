@@ -59,7 +59,9 @@ internal sealed class PadDevice : IDisposable
     static IntPtr library;
     IntPtr joy;
     short[] rest;
-    public string Guid, Name, DefaultMap;
+    [DllImport(D, CallingConvention = C)]
+    static extern int SDL_GetRealGamepadTypeForID(uint id);
+    public string Guid, Name, DefaultMap, ArtModel;
     public bool Connected
     {
         get {
@@ -115,6 +117,21 @@ internal sealed class PadDevice : IDisposable
         SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), guid, 33);
         Guid = guid.ToString();
         Name = Text(SDL_GetJoystickNameForID(id)).Replace(',', ' ').Replace('\n', ' ').Replace('\r', ' ');
+        switch (SDL_GetRealGamepadTypeForID(id))
+        {
+        case 5:
+            ArtModel = "dualshock4";
+            break;
+        case 6:
+            ArtModel = "dualsense";
+            break;
+        case 7:
+            ArtModel = "switch_pro";
+            break;
+        default:
+            ArtModel = "xbox";
+            break;
+        }
         IntPtr p = SDL_GetGamepadMappingForID(id);
         try
         {

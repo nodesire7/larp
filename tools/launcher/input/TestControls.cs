@@ -80,7 +80,7 @@ public static class TestControls
         Require((int)Call(garage, "Sync", tmp) == 0, "online detection");
 
         var keys = Path.Combine(tmp, "controls.ini");
-        File.WriteAllText(keys, "move_up = W  # preserve me\r\nsensitivity = 0.8\r\n");
+        File.WriteAllText(keys, "move_up = W, I  # preserve me\r\nsensitivity = 0.8\r\n");
         var editor = (Form)Activator.CreateInstance(asm.GetType("LarpZhLauncher.BindingEditor", true), Flags, null,
                                                     new object[] { tmp, "Test" }, null);
         using (editor)
@@ -89,17 +89,31 @@ public static class TestControls
             editor.ShowInTaskbar = false;
             editor.Show();
             var grid = Field<DataGridView>(editor, "grid");
-            var tabs = Field<TabControl>(editor, "tabs");
+            var diagram = Field<Control>(editor, "diagram");
             grid.CurrentCell = grid.Rows[0].Cells[0];
-            Call(editor, "SetKey", "I");
+            var bound = Field<Dictionary<string, List<string>>>(diagram, "Bound");
+            Require(bound.ContainsKey("W") && bound.ContainsKey("I") && bound.ContainsKey("S"), "all keycaps mapped");
+            using (var picture = new Bitmap(diagram.Width, diagram.Height))
+                diagram.DrawToBitmap(picture, diagram.ClientRectangle);
+            var zones = Field<Dictionary<string, Rectangle>>(diagram, "zones");
+            Require(bound.Keys.All(k => zones.ContainsKey(k)), "all bound keys have hit targets");
+            var keyW = zones["W"];
+            Call(diagram, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, keyW.Left + 2, keyW.Top + 2, 0));
+            Require(Field<bool>(editor, "capture"), "single click begins capture");
+            Call(editor, "SetKey", "U");
+            Require(!bound.ContainsKey("W") && bound.ContainsKey("U") && bound.ContainsKey("I"), "alternate preserved");
+            Call(editor, "ClickDiagram", "G");
+            Require(Field<ContextMenuStrip>(editor, "choices").Items.Count >= 2 && !Field<bool>(editor, "capture"),
+                    "shared key choice");
+            Field<ContextMenuStrip>(editor, "choices").Close();
             Field<ComboBox>(editor, "prompts").SelectedIndex = 2;
             Require((bool)Call(editor, "Save"), "save keyboard");
             string saved = File.ReadAllText(keys);
-            Require(saved.Contains("move_up = I  # preserve me") && saved.Contains("sensitivity = 0.8"),
+            Require(saved.Contains("move_up = U, I  # preserve me") && saved.Contains("sensitivity = 0.8"),
                     "key round-trip");
             using (var bitmap = new Bitmap(editor.Width, editor.Height))
                 editor.DrawToBitmap(bitmap, editor.ClientRectangle);
-            tabs.SelectedIndex = 1;
+            Field<Button>(editor, "padTab").PerformClick();
             object reader = Field<object>(editor, "device");
             Require(reader != null, "SDL init");
             var desc = new byte[136];
@@ -116,7 +130,8 @@ public static class TestControls
                 var guid = Field<string>(reader, "Guid");
                 Require(guid.Length == 32 && guid != "00000000000000000000000000000000", "device GUID");
                 grid.CurrentCell = grid.Rows[0].Cells[0];
-                Call(editor, "StartCapture");
+                Call(editor, "ClickDiagram", "a");
+                Require(Field<bool>(editor, "capture"), "controller diagram capture");
                 Call(editor, "ApplyPadInput", new List<string>());
                 Require(SDL_SetJoystickVirtualButton(SDL_GetJoystickFromID(id), 2, 1) != 0, "press button");
                 var pressed = (List<string>)Call(reader, "Pressed");
