@@ -44,9 +44,39 @@ public static class TestControls
     [DllImport("SDL3.dll")]
     static extern void SDL_CloseGamepad(IntPtr pad);
 
+    static void TestConsoleMode(Assembly asm, string tmp)
+    {
+        var config = Path.Combine(tmp, "config.ini");
+        File.WriteAllLines(config, new[] { "# existing configuration", "track=amd" });
+        var main = Enum.Parse(asm.GetType("LarpZhLauncher.Page", true), "Main");
+        var type = asm.GetType("LarpZhLauncher.LauncherForm", true);
+        var activate = type.GetMethod("Activate", Flags, null, new[] { typeof(string) }, null);
+        var planType = asm.GetType("LarpZhLauncher.LaunchPlan", true);
+        bool[] expectedModes = { false, true, false };
+        for (int visit = 0; visit < expectedModes.Length; visit++)
+        {
+            bool expectedS = expectedModes[visit];
+            using (var form = (Form)Activator.CreateInstance(type, Flags, null, new[] { main, config }, null))
+            {
+                var row = Field<IEnumerable>(form, "_rows").Cast<object>().Single(r => Field<string>(r, "Action") == "series");
+                string model = expectedS ? "S" : "X";
+                Require(Field<string>(row, "Value").StartsWith("Xbox Series " + model), "restore displayed Series " + model);
+                var plan = Call(planType, "Build", tmp, tmp, Field<bool>(form, "_seriesS"));
+                var args = Field<string>(plan, "Arguments").Split(' ').ToList();
+                Require(args.Count(a => a == "--console") == 1 && args[args.IndexOf("--console") + 1] ==
+                        (expectedS ? "series-s" : "series-x"), "launch restored Series " + model);
+                if (visit + 1 < expectedModes.Length)
+                    activate.Invoke(form, new object[] { "series" });
+            }
+        }
+        Require(File.ReadAllLines(config).SequenceEqual(new[] { "# existing configuration", "track=amd", "console=series-x" }),
+                "mode switches preserve existing preferences");
+    }
+
     public static void Run(string exe, string tmp)
     {
         var asm = Assembly.LoadFile(exe);
+        TestConsoleMode(asm, tmp);
         var garage = asm.GetType("LarpZhLauncher.GarageAddon", true);
         var profile = asm.GetType("LarpZhLauncher.InputProfile", true);
         var mods = Path.Combine(tmp, "mods");

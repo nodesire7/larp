@@ -26,20 +26,20 @@ jobs:
           & powershell -NoProfile -STA -ExecutionPolicy Bypass -File tools/launcher/test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-ChildItem tools/launcher/bin/*.exe | Select-Object -First 1
-          if (-not $exe -or $exe.VersionInfo.FileVersion -ne '2.3.1.0') { throw 'Unexpected launcher version' }
+          if (-not $exe -or $exe.VersionInfo.FileVersion -ne '2.3.2.0') { throw 'Unexpected launcher version' }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $exe.FullName dist/GTA6-Launcher-v2.3.1.exe
-          (Get-FileHash dist/GTA6-Launcher-v2.3.1.exe -Algorithm SHA256).Hash + '  GTA6-Launcher-v2.3.1.exe' | Set-Content dist/SHA256SUMS.txt -Encoding ASCII
+          Copy-Item $exe.FullName dist/GTA6-Launcher-v2.3.2.exe
+          (Get-FileHash dist/GTA6-Launcher-v2.3.2.exe -Algorithm SHA256).Hash + '  GTA6-Launcher-v2.3.2.exe' | Set-Content dist/SHA256SUMS.txt -Encoding ASCII
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: GTA6-Launcher-v2.3.1
+          name: GTA6-Launcher-v2.3.2
           path: dist/*
       - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.LAUNCHER_RELEASE_TOKEN || github.token }}
         run: |
-          gh release view v2.3.1 --repo $env:GITHUB_REPOSITORY
-          if ($LASTEXITCODE -eq 0) { Write-Host 'v2.3.1 already published; keeping the existing release'; exit 0 }
-          gh release create v2.3.1 dist/GTA6-Launcher-v2.3.1.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title 'GTA6 中文启动器 v2.3.1' --notes '按键设置沿用启动器深色界面。键盘、鼠标与手柄图同时标出已绑定按键，单击即可改键；共用按键可选择具体操作，备用键可以单独替换。'
+          gh release view v2.3.2 --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -eq 0) { Write-Host 'v2.3.2 already published; keeping the existing release'; exit 0 }
+          gh release create v2.3.2 dist/GTA6-Launcher-v2.3.2.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title 'GTA6 中文启动器 v2.3.2' --notes '修复启动器重开后主机模拟选项复位的问题。Series S 和 Series X 切换后立即保存，所有线路均按所选机型启动。'
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed. Check repository release permissions or configure LAUNCHER_RELEASE_TOKEN with Contents: Read and write.' }

@@ -44,8 +44,8 @@ using System.Threading.Tasks;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.3.1.0")]
-[assembly: AssemblyFileVersion("2.3.1.0")]
+[assembly: AssemblyVersion("2.3.2.0")]
+[assembly: AssemblyFileVersion("2.3.2.0")]
 
 namespace LarpZhLauncher
 {
@@ -57,7 +57,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.3.1";
+        public const string Version = "2.3.2";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -575,12 +575,13 @@ namespace LarpZhLauncher
 
         public static void SaveLarpRoot(string root) { WriteConfig("larp_root", root); }
 
-        public static string ReadConfig(string key)
+        public static string ReadConfig(string key, string file = null)
         {
             try
             {
-                if (!File.Exists(ConfigFile)) return null;
-                foreach (string line in File.ReadAllLines(ConfigFile, Encoding.UTF8))
+                file = file ?? ConfigFile;
+                if (!File.Exists(file)) return null;
+                foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
                 {
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
@@ -592,26 +593,41 @@ namespace LarpZhLauncher
             return null;
         }
 
-        public static void WriteConfig(string key, string value)
+        public static bool SeriesSSelected(string file = null)
+        {
+            return string.Equals(ReadConfig("console", file), "series-s", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string ConsoleName(bool seriesS) { return seriesS ? "series-s" : "series-x"; }
+
+        public static bool WriteConfig(string key, string value, string file = null)
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(ConfigFile));
-                var keep = new List<string>();
-                if (File.Exists(ConfigFile))
+                file = file ?? ConfigFile;
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                // Several launcher windows or tasks may update different keys in the same file.
+                using (var gate = new System.Threading.Mutex(false, @"Local\LarpZhLauncher.ConfigWrite"))
                 {
-                    foreach (string line in File.ReadAllLines(ConfigFile, Encoding.UTF8))
+                    try { if (!gate.WaitOne(3000)) return false; }
+                    catch (System.Threading.AbandonedMutexException) { }
+                    try
                     {
-                        int eq = line.IndexOf('=');
-                        if (eq <= 0) continue;
-                        if (string.Equals(line.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) continue;
-                        keep.Add(line);
+                        var lines = File.Exists(file) ? File.ReadAllLines(file, Encoding.UTF8).ToList() : new List<string>();
+                        lines.RemoveAll(line => {
+                            int eq = line.IndexOf('=');
+                            return eq > 0 && string.Equals(line.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase);
+                        });
+                        lines.Add(key + "=" + value);
+                        InputProfile.Write(file, string.Join("\r\n", lines) + "\r\n");
+                        return true;
                     }
+                    finally { gate.ReleaseMutex(); }
                 }
-                keep.Add(key + "=" + value);
-                File.WriteAllText(ConfigFile, string.Join("\r\n", keep.ToArray()) + "\r\n", new UTF8Encoding(false));
             }
-            catch { }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
         }
     }
 
@@ -895,7 +911,7 @@ namespace LarpZhLauncher
 
             var args = new StringBuilder();
             args.Append("run \"").Append(plan.GameExe).Append("\" --execute");
-            if (seriesS) args.Append(" --console series-s");
+            args.Append(" --console ").Append(Paths.ConsoleName(seriesS));
             if (!string.Equals(plan.StreamBudget, "default", StringComparison.OrdinalIgnoreCase))
                 args.Append(" --stream-budget ").Append(plan.StreamBudget);
             args.Append(" -- -skipToIIS");
@@ -1186,6 +1202,7 @@ namespace LarpZhLauncher
         bool _includePre;             // 兼容旧配置，已不再影响选包
         GpuInfo _gpu;            // 本机显卡
         string _trackId;         // 当前线路 official / amd / delusion
+        readonly string _consoleConfigFile;
         bool _seriesS;           // 主页的“主机模拟”开关：false=X，true=S
         Endpoint _bestEndpoint;  // 测速胜出的下载源
         string _updateNote = "未检查";
@@ -1207,8 +1224,10 @@ namespace LarpZhLauncher
         bool _draggingTitle;
         bool _closeHover;
 
-        public LauncherForm(Page page)
+        public LauncherForm(Page page, string consoleConfigFile = null)
         {
+            _consoleConfigFile = consoleConfigFile ?? Paths.ConfigFile;
+            _seriesS = Paths.SeriesSSelected(_consoleConfigFile);
             _page = page;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
@@ -2528,6 +2547,17 @@ namespace LarpZhLauncher
             Rebuild();
         }
 
+        bool SetConsoleMode(bool seriesS)
+        {
+            if (!Paths.WriteConfig("console", Paths.ConsoleName(seriesS), _consoleConfigFile))
+            {
+                ShowMessage("无法保存主机模拟设置", "请检查配置文件的写入权限，然后重试。\n" + _consoleConfigFile);
+                return false;
+            }
+            _seriesS = seriesS;
+            return true;
+        }
+
         void Activate(string action)
         {
             if (action.StartsWith("dlg:", StringComparison.OrdinalIgnoreCase))
@@ -2545,19 +2575,15 @@ namespace LarpZhLauncher
 
             if (action == "series")
             {
-                _seriesS = !_seriesS;
-                Rebuild();
+                if (SetConsoleMode(!_seriesS)) Rebuild();
                 return;
             }
 
             switch (action)
             {
                 case "launch-x":
-                    LaunchTrack(_trackId);
-                    break;
                 case "launch-s":
-                    _seriesS = true;
-                    LaunchTrack(_trackId);
+                    if (SetConsoleMode(action == "launch-s")) LaunchTrack(_trackId);
                     break;
                 case "launch-legacy":
                     if (_process != null)
@@ -2565,7 +2591,7 @@ namespace LarpZhLauncher
                         ShowMessage("游戏已经在运行", "同一个 Larp 目录同时只能跑一个实例。\n等当前这个退出，或者先关掉游戏窗口。");
                         break;
                     }
-                    Launch(action == "launch-s");
+                    Launch(_seriesS);
                     break;
                 case "auto-path": Paths.WriteConfig("manual_game", ""); Paths.WriteConfig("manual_root", ""); _larpRoot = null; Detect(); Rebuild(); break;
                 case "choose": OpenFolder("game"); break;
@@ -3938,7 +3964,13 @@ namespace LarpZhLauncher
                     File.WriteAllText(target, TextCache.Describe(), new UTF8Encoding(false));
                     return;
                 }
-                if (args[0] == "--dry-run") { DryRun(args.Length > 1 ? args[1] : null, args.Length > 2 && args[2] == "--series-s"); return; }
+                if (args[0] == "--dry-run")
+                {
+                    bool explicitMode = args.Length > 2 && (args[2] == "--series-s" || args[2] == "--series-x");
+                    bool seriesS = explicitMode ? args[2] == "--series-s" : Paths.SeriesSSelected();
+                    DryRun(args.Length > 1 ? args[1] : null, seriesS);
+                    return;
+                }
             }
 
             Application.EnableVisualStyles();
