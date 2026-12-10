@@ -42,6 +42,7 @@ namespace LarpZhLauncher
         public bool Stable;
         public DateTime Updated;
         public string PageUrl;
+        public string DirectAssetUrl;
         public string AssetName;      // 真实资产名（从 releases/expanded_assets 读到）
         public string CacheImpact;    // NONE / PARTIAL / FULL
 
@@ -62,6 +63,7 @@ namespace LarpZhLauncher
         {
             get
             {
+                if (!string.IsNullOrEmpty(DirectAssetUrl)) return DirectAssetUrl;
                 if (string.IsNullOrEmpty(AssetName)) return "";
                 string repo = string.IsNullOrEmpty(Repo) ? Updater.Repo : Repo;
                 return "https://github.com/" + repo + "/releases/download/" + Tag + "/" + AssetName;
@@ -90,6 +92,51 @@ namespace LarpZhLauncher
         public static readonly string[] RepoAliases = { "larpcity/larp", "gamingwithhomie/larp" };
         public const string AtomUrl = "https://github.com/" + Repo + "/releases.atom";
         public const string ReleasesPage = "https://github.com/" + Repo + "/releases";
+
+        public const string WorldSmithRepo = "WorldSmith/WorldSmithTrainerVI";
+        public static bool IsWorldSmith(string repo)
+        {
+            return string.Equals(repo, WorldSmithRepo, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(repo, "worldsmithh/WorldSmithTrainerVI", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static List<UpstreamRelease> FetchWorldSmith(int timeoutMs)
+        {
+            string json = GetText("https://git.gtahub.st/api/v1/repos/" + WorldSmithRepo + "/releases", timeoutMs);
+            var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+            serializer.MaxJsonLength = int.MaxValue;
+            var rows = serializer.DeserializeObject(json) as object[];
+            var result = new List<UpstreamRelease>();
+            if (rows == null) throw new IOException("GTA HUB 发行版响应异常");
+            foreach (object row in rows)
+            {
+                var item = row as Dictionary<string, object>;
+                if (item == null || !item.ContainsKey("tag_name") || !item.ContainsKey("assets")) continue;
+                if (item.ContainsKey("draft") && object.Equals(item["draft"], true)) continue;
+                var release = new UpstreamRelease();
+                release.Repo = WorldSmithRepo;
+                release.Tag = Convert.ToString(item["tag_name"]);
+                release.Title = item.ContainsKey("name") ? Convert.ToString(item["name"]) : release.Tag;
+                release.Version = NormalizeVersion(release.Tag);
+                release.Stable = !item.ContainsKey("prerelease") || !object.Equals(item["prerelease"], true);
+                var assets = item["assets"] as object[];
+                if (assets == null) continue;
+                foreach (object entry in assets)
+                {
+                    var asset = entry as Dictionary<string, object>;
+                    if (asset == null || !asset.ContainsKey("name") || !asset.ContainsKey("browser_download_url")) continue;
+                    if (!string.Equals(Convert.ToString(asset["name"]), "worldsmith.dll", StringComparison.OrdinalIgnoreCase)) continue;
+                    string url = Convert.ToString(asset["browser_download_url"]);
+                    Uri uri;
+                    if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || uri.Scheme != "https" || uri.Host != "git.gtahub.st") continue;
+                    release.AllAssets.Add("worldsmith.dll");
+                    release.DirectAssetUrl = url;
+                }
+                if (release.AllAssets.Count > 0) result.Add(release);
+            }
+            if (result.Count == 0) throw new IOException("GTA HUB 没有可用的 WorldSmith DLL");
+            return result;
+        }
 
         static Updater()
         {
@@ -223,6 +270,7 @@ namespace LarpZhLauncher
         /// <summary>任意仓库的发行版列表（新的在前）。</summary>
         public static List<UpstreamRelease> FetchReleases(string repo, Endpoint endpoint, int timeoutMs)
         {
+            if (IsWorldSmith(repo)) return FetchWorldSmith(timeoutMs);
             var candidates = new List<string> { repo };
             if (string.Equals(repo, Repo, StringComparison.OrdinalIgnoreCase))
             {
@@ -382,6 +430,12 @@ namespace LarpZhLauncher
 
         public static List<string> FetchAssetNames(Endpoint endpoint, string repo, string tag, int timeoutMs)
         {
+            if (IsWorldSmith(repo))
+            {
+                foreach (UpstreamRelease release in FetchWorldSmith(timeoutMs))
+                    if (release.Tag == tag) return release.AllAssets;
+                return new List<string>();
+            }
             var names = new List<string>();
             string path = "https://github.com/" + repo + "/releases/expanded_assets/" + tag;
 
@@ -484,6 +538,7 @@ namespace LarpZhLauncher
         /// <summary>release 页面上挂着的那次提交（例如 f2d29fea48a9...），用来判断本地是否已经是这一版。</summary>
         public static string ReleaseCommit(Endpoint endpoint, string repo, string tag, int timeoutMs)
         {
+            if (IsWorldSmith(repo)) return "";
             if (string.IsNullOrEmpty(repo) || string.IsNullOrEmpty(tag)) return "";
             string path = "https://github.com/" + repo + "/releases/tag/" + tag;
             foreach (string url in new string[] { endpoint.Prefix + path, path })
@@ -599,7 +654,7 @@ namespace LarpZhLauncher
         public static void Download(Endpoint endpoint, string url, string file, int timeoutMs,
             Action<long, long> progress)
         {
-            string target = endpoint.Prefix + url;
+            string target = url.StartsWith("https://git.gtahub.st/", StringComparison.OrdinalIgnoreCase) ? url : endpoint.Prefix + url;
             var request = (HttpWebRequest)WebRequest.Create(target);
             request.UserAgent = "larp-launcher/" + AppInfo.Version;
             request.Timeout = timeoutMs;
