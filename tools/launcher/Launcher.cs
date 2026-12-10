@@ -42,8 +42,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.16.0")]
-[assembly: AssemblyFileVersion("2.2.16.0")]
+[assembly: AssemblyVersion("2.2.17.0")]
+[assembly: AssemblyFileVersion("2.2.17.0")]
 
 namespace LarpZhLauncher
 {
@@ -55,7 +55,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.16";
+        public const string Version = "2.2.17";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1851,6 +1851,7 @@ namespace LarpZhLauncher
         string UpdateOne(TrackInfo track, Action<long, long> progress)
         {
             Endpoint best = Updater.BestRoute();
+            if (track.Id == "trainer") best = new Endpoint { Name = "GTA HUB 官方直连", Prefix = "", ElapsedMs = 0 };
             if (best == null) throw new InvalidOperationException("所有下载源都不可达");
 
             List<UpstreamRelease> releases = Updater.FetchReleases(track.Repo, best, 20000);
@@ -1859,7 +1860,7 @@ namespace LarpZhLauncher
             CurrentUpstreamTag = newest.Tag;
             CurrentUpstreamCommit = Updater.ReleaseCommit(best, track.Repo, newest.Tag, 20000);
 
-            List<string> names = Updater.FetchAssetNames(best, track.Repo, newest.Tag, 20000);
+            List<string> names = track.Id == "trainer" ? newest.AllAssets : Updater.FetchAssetNames(best, track.Repo, newest.Tag, 20000);
             if (track.Id != "trainer" && !TrackInstalled(track))
                 names.RemoveAll(n => n.IndexOf("update", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("patch", StringComparison.OrdinalIgnoreCase) >= 0);
             string asset = Tracks.PickFor(track, names, _gpu == null ? 0 : _gpu.MemoryMb, false);
@@ -3179,8 +3180,7 @@ namespace LarpZhLauncher
                 string latest = "?";
                 try
                 {
-                    Endpoint best = Updater.BestRoute();
-                    if (best == null) throw new InvalidOperationException("所有下载源都不可达");
+                    Endpoint best = new Endpoint { Name = "GTA HUB 官方直连", Prefix = "", ElapsedMs = 0 };
 
                     BeginInvoke(new Action(delegate() { ShowProgress("检查修改器", "正在读取上游版本…"); }));
                     List<UpstreamRelease> releases = Updater.FetchReleases(trainer.Repo, best, 20000);
