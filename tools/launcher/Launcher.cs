@@ -43,8 +43,8 @@ using System.Threading.Tasks;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.18.0")]
-[assembly: AssemblyFileVersion("2.2.18.0")]
+[assembly: AssemblyVersion("2.2.19.0")]
+[assembly: AssemblyFileVersion("2.2.19.0")]
 
 namespace LarpZhLauncher
 {
@@ -56,7 +56,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.18";
+        public const string Version = "2.2.19";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -1373,6 +1373,28 @@ namespace LarpZhLauncher
             }
         }
 
+        Dx12Support? _dx12;
+        Dx12Support GraphicsSupport
+        {
+            get
+            {
+                if (!_dx12.HasValue) _dx12 = Dx12Probe.Check();
+                return _dx12.Value;
+            }
+        }
+        bool Dx12Unavailable { get { return GraphicsSupport == Dx12Support.RuntimeMissing || GraphicsSupport == Dx12Support.Unsupported; } }
+
+        string Dx12Message()
+        {
+            switch (GraphicsSupport)
+            {
+                case Dx12Support.RuntimeMissing: return "缺少系统图形组件。请通过 Windows 更新安装系统更新和显卡驱动，再重启启动器。";
+                case Dx12Support.Unsupported: return "当前显卡驱动未提供 D3D12 功能级别 12_0。请更新显卡驱动；若显卡仅支持 DX11，需要使用支持 DX12 的显卡。";
+                case Dx12Support.Unknown: return "暂时无法确认显卡能力。可在 dxdiag 的“显示”页查看功能级别是否包含 12_0。";
+                default: return "检测到硬件支持 D3D12 功能级别 12_0。";
+            }
+        }
+
         void ChooseMenyooTrack()
         {
             if (_updateBusy || _process != null) { ShowMessage("Menyoo DX12", "请等待运行中的任务或游戏结束。"); return; }
@@ -1393,9 +1415,11 @@ namespace LarpZhLauncher
             bool active = File.Exists(dll), off = File.Exists(dll + ".disabled");
             string tag = Menyoo.InstalledTag(mods);
             dialog.Body.Add(active ? "已启用 " + tag : off ? "已停用 " + tag : "尚未安装");
-            dialog.Body.Add("单人版，游戏内按 F7 或 RB + 十字键下打开。");
+            dialog.Body.Add(@"MOD 安装位置：本线路的 mods\MenyooDX12.dll。");
+            dialog.Body.Add(Dx12Message());
+            dialog.Body.Add("游戏内按 F7 或 RB + 十字键下打开修改器。");
             dialog.Body.Add("启用时会暂停本线路 mods 中的 WorldSmith，停用后恢复。");
-            if (active || off) dialog.Items.Add(active ? "off" : "on");
+            if (active || (off && !Dx12Unavailable)) dialog.Items.Add(active ? "off" : "on");
             OpenDialog(dialog);
         }
 
@@ -1405,6 +1429,7 @@ namespace LarpZhLauncher
             var track = Tracks.ById(id);
             string root = TrackRoot(track);
             if (!Paths.IsLarpRoot(root)) { ChooseMenyooTrack(); return; }
+            if (action != "off" && Dx12Unavailable) { ShowMessage("Menyoo 需要 DirectX 12", Dx12Message()); return; }
             _packageBusy = _updateBusy = true;
             try
             {
@@ -1472,6 +1497,7 @@ namespace LarpZhLauncher
 
             int ValueCells = Math.Max(8, Columns - 22);
             _rows.Add(Row.Title("LARP 启动器   GTA6 简体中文整合包"));
+            _rows.Add(Row.LogLine("游戏内按 F10 打开设置 · 调整画面、帧率和操作", Ui.Now));
             AddPathRows("游戏目录", _gameDir == null ? "（还没选）" : _gameDir, ValueCells);
             AddPathRows("兼容层", _larpRoot == null ? "（没找到 bin\\larp.exe）" : _larpRoot, ValueCells);
             _rows.Add(Row.Info("帧率上限", frame + " 帧/秒" + (frameOk ? "" : "（options.ini 不合法，按 60）")));
@@ -1505,7 +1531,7 @@ namespace LarpZhLauncher
             TrackInfo trainerTrack = Tracks.ById("trainer");
             AddTitleRow(trainerTrack.Project + " [修改器]", TitleOf(trainerTrack), "trainer");
             _rows.Add(Row.Item("车辆及模型列表修复", "可选 · 12.09", "trainer-hotfix"));
-            _rows.Add(Row.Item("Menyoo DX12 [修改器]", "单人版 · F7", "menyoo"));
+            _rows.Add(Row.Item("Menyoo DX12 [修改器]", "MOD 模式 · F7", "menyoo"));
             _rows.Add(Row.Item("检查启动器更新", _manualCheck && _checkingLauncher != null ? "正在检查…" :
                 _launcherOffer == null ? "v" + AppInfo.Version : "可更新至 " + _launcherOffer.Tag, "launcher-update"));
             _rows.Add(Row.Item("中文说明", "在线", "docs"));
@@ -1642,6 +1668,11 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("移除排除项", "", "dlg:def:remove"));
                 _rows.Add(Row.Item("取消", "", "dlg:cancel"));
             }
+            else if (dialog.Mode == "dx12-launch")
+            {
+                _rows.Add(Row.Item("返回启动器", "", "dlg:cancel"));
+                _rows.Add(Row.Item("仍然尝试启动", "", "dlg:dx12-continue"));
+            }
             else if (dialog.Mode == "launcher-update")
             {
                 _rows.Add(Row.Item("下载并重启", "", "dlg:launcher-install"));
@@ -1655,7 +1686,8 @@ namespace LarpZhLauncher
             }
             else if (dialog.Mode == "menyoo-options")
             {
-                _rows.Add(Row.Item("安装或更新并启用", "下载官方单人版", "dlg:menyoo-install"));
+                if (!Dx12Unavailable)
+                    _rows.Add(Row.Item("安装或更新并启用", "原生 MOD 模式", "dlg:menyoo-install"));
                 foreach (string action in dialog.Items)
                     _rows.Add(Row.Item(action == "on" ? "启用" : "停用", "使用已安装文件", "dlg:menyoo-" + action));
                 _rows.Add(Row.Item("返回线路选择", "", "dlg:menyoo-back"));
@@ -1765,6 +1797,7 @@ namespace LarpZhLauncher
                 else _rows.Add(Row.LogLine("", Ui.Text));
             }
 
+            if (_process != null) _rows.Add(Row.LogLine("游戏内按 F10 打开设置", Ui.Now));
             _rows.Add(Row.Hint("↑↓ 滚动   F2 导出   Esc 返回"));
             _status = total == 0 ? "还没有输出" : ((start + 1) + "-" + end + " / " + total);
             if (_logOffset > 0) _status += " ↑";
@@ -2642,6 +2675,13 @@ namespace LarpZhLauncher
         {
             if (_dialog == null) return;
 
+            if (code == "dx12-continue" && _dialog.Mode == "dx12-launch")
+            {
+                string trackId = _dialog.Purpose;
+                CloseDialog();
+                LaunchAnyway(trackId, true);
+                return;
+            }
             if (code == "launcher-install") { ApplyLauncherUpdate(); return; }
             if (code == "menyoo-back") { ChooseMenyooTrack(); return; }
             if (code.StartsWith("menyoo-track:")) { MenyooOptions(code.Substring("menyoo-track:".Length)); return; }
@@ -3015,9 +3055,16 @@ namespace LarpZhLauncher
         }
 
         /// <summary>启动前静默检查四条上游；有更新就弹窗问，没有就直接启动。</summary>
-        void LaunchAnyway(string trackId)
+        void LaunchAnyway(string trackId, bool continueAfterWarning = false)
         {
             if (_updateBusy || _process != null) return;
+            if (!continueAfterWarning && Dx12Unavailable)
+            {
+                var dialog = new DialogPage { Mode = "dx12-launch", Title = "游戏线路需要 DirectX 12", Purpose = trackId };
+                dialog.Body.Add(Dx12Message());
+                OpenDialog(dialog);
+                return;
+            }
             if (!Paths.HasGame(_gameDir)) { OpenFolder("game"); if (!Paths.HasGame(_gameDir)) return; }
             if (!TrackInstalled(Tracks.ById(trackId))) { UpdateThenLaunch(trackId); return; }
             _updateBusy = true;

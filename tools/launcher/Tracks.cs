@@ -13,11 +13,85 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace LarpZhLauncher
 {
+
+    internal enum Dx12Support { Available, Unsupported, RuntimeMissing, Unknown }
+
+    internal static class Dx12Probe
+    {
+        const int NotFound = unchecked((int)0x887A0002), Unsupported = unchecked((int)0x887A0004);
+        const int FeatureLevel120 = 0xc000;
+        static readonly Guid Factory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+        static readonly Guid Device = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");
+
+        [DllImport("dxgi.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        static extern int CreateDXGIFactory1(ref Guid iid, out IntPtr factory);
+        [DllImport("d3d12.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        static extern int D3D12CreateDevice(IntPtr adapter, int level, ref Guid iid, IntPtr noDevice);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct AdapterDesc1
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+            public uint VendorId, DeviceId, SubSystemId, Revision;
+            public UIntPtr VideoMemory, SystemMemory, SharedMemory;
+            public uint LuidLow, LuidHigh, Flags;
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int EnumAdapters1(IntPtr factory, uint index, out IntPtr adapter);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        delegate int GetDesc1(IntPtr adapter, out AdapterDesc1 desc);
+
+        // IDXGIFactory1::EnumAdapters1 (slot 12), IDXGIAdapter1::GetDesc1 (slot 10).
+        static Delegate Method(IntPtr instance, int slot, Type type)
+        {
+            return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), slot * IntPtr.Size), type);
+        }
+
+        public static Dx12Support Check()
+        {
+            IntPtr factory = IntPtr.Zero;
+            try
+            {
+                Guid factoryId = Factory1, deviceId = Device;
+                if (CreateDXGIFactory1(ref factoryId, out factory) < 0) return Dx12Support.Unknown;
+                var next = (EnumAdapters1)Method(factory, 12, typeof(EnumAdapters1));
+                bool inconclusive = false;
+                for (uint index = 0; ; index++)
+                {
+                    IntPtr adapter;
+                    int status = next(factory, index, out adapter);
+                    if (status == NotFound) break;
+                    if (status < 0) return Dx12Support.Unknown;
+                    try
+                    {
+                        AdapterDesc1 desc;
+                        if (((GetDesc1)Method(adapter, 10, typeof(GetDesc1)))(adapter, out desc) < 0)
+                        { inconclusive = true; continue; }
+                        if ((desc.Flags & 2) != 0) continue; // DXGI_ADAPTER_FLAG_SOFTWARE
+                        // A null output pointer tests capability without allocating a device.
+                        int hr = D3D12CreateDevice(adapter, FeatureLevel120, ref deviceId, IntPtr.Zero);
+                        if (hr >= 0) return Dx12Support.Available;
+                        if (hr != Unsupported) inconclusive = true;
+                    }
+                    finally { Marshal.Release(adapter); }
+                }
+                return inconclusive ? Dx12Support.Unknown : Dx12Support.Unsupported;
+            }
+            catch (DllNotFoundException) { return Dx12Support.RuntimeMissing; }
+            catch (EntryPointNotFoundException) { return Dx12Support.RuntimeMissing; }
+            catch (COMException) { return Dx12Support.Unknown; }
+            catch (BadImageFormatException) { return Dx12Support.Unknown; }
+            finally { if (factory != IntPtr.Zero) Marshal.Release(factory); }
+        }
+    }
+
     internal enum GpuVendor { Unknown, Nvidia, Amd, Intel }
 
     /// <summary>本机显卡信息（只用注册表/ WMI 的只读查询）。</summary>
