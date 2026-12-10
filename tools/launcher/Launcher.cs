@@ -30,6 +30,7 @@ using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -43,8 +44,8 @@ using System.Threading.Tasks;
 [assembly: AssemblyProduct("larp 简体中文整合包")]
 [assembly: AssemblyCompany("A-FEI-")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later | 上游 github.com/larpcity/larp | 网盘 pan.gbtgame.me")]
-[assembly: AssemblyVersion("2.2.19.0")]
-[assembly: AssemblyFileVersion("2.2.19.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
 
 namespace LarpZhLauncher
 {
@@ -56,7 +57,7 @@ namespace LarpZhLauncher
         public const string NetDiskText = "pan.gbtgame.me";
         public const string Upstream = "https://github.com/larpcity/larp";
         public const string DocsUrl = "https://github.com/nodesire7/larp/blob/zh-cn/zh-cn/README.md";
-        public const string Version = "2.2.19";
+        public const string Version = "2.3.0";
 
         /// <summary>这份汉化对齐的上游版本；运行时更新后文档可能滞后，界面上会提示。</summary>
         public const string LocalizedBaseline = "v1.1.11";
@@ -889,6 +890,7 @@ namespace LarpZhLauncher
             plan.Env["LARP_FSR_PATH"] = Path.Combine(root, "bin\\fsr");
             plan.Env["LARP_DS_TRIGGERS"] = "1";
             plan.Env["LARP_PROMPTS"] = "auto";
+            InputProfile.EnvironmentFor(root,plan.Env);
             plan.Env["LARP_TRAINER"] = "1";
 
             var args = new StringBuilder();
@@ -1412,14 +1414,20 @@ namespace LarpZhLauncher
             string mods = Path.Combine(TrackRoot(track), "mods");
             string dll = Path.Combine(mods, Menyoo.Dll);
             var dialog = new DialogPage { Mode = "menyoo-options", Title = "Menyoo DX12 · " + track.Project, Purpose = id };
+            dialog.Path = GarageAddon.ExternalLoader(TrackRoot(track));
+            bool external = dialog.Path != null;
             bool active = File.Exists(dll), off = File.Exists(dll + ".disabled");
             string tag = Menyoo.InstalledTag(mods);
-            dialog.Body.Add(active ? "已启用 " + tag : off ? "已停用 " + tag : "尚未安装");
-            dialog.Body.Add(@"MOD 安装位置：本线路的 mods\MenyooDX12.dll。");
+            dialog.Body.Add(external ? "已检测到外部安装的 Menyoo，可同步原生车库插件。" : active ? "已启用 " + tag : off ? "已停用 " + tag : "尚未安装");
+            if (external) dialog.Body.Add("更新请使用该安装附带的 Update-Menyoo.cmd，再从启动器启动游戏。");
+            else dialog.Body.Add(@"MOD 安装位置：本线路的 mods\MenyooDX12.dll。");
             dialog.Body.Add(Dx12Message());
             dialog.Body.Add("游戏内按 F7 或 RB + 十字键下打开修改器。");
-            dialog.Body.Add("启用时会暂停本线路 mods 中的 WorldSmith，停用后恢复。");
-            if (active || (off && !Dx12Unavailable)) dialog.Items.Add(active ? "off" : "on");
+            dialog.Body.Add("我的车库需要 Menyoo 3.6.1+ 和游戏 1.0.2.1。");
+            if ((external || (!active && !off)) && Menyoo.WorldSmithParked(mods)) dialog.Items.Add("restore-world");
+            else if (external && File.Exists(Path.Combine(mods, "worldsmith.dll"))) dialog.Items.Add("park-world");
+            if (!external) dialog.Body.Add("启用时会暂停本线路 mods 中的 WorldSmith，停用后恢复。");
+            if (!external && (active || (off && !Dx12Unavailable))) dialog.Items.Add(active ? "off" : "on");
             OpenDialog(dialog);
         }
 
@@ -1429,7 +1437,7 @@ namespace LarpZhLauncher
             var track = Tracks.ById(id);
             string root = TrackRoot(track);
             if (!Paths.IsLarpRoot(root)) { ChooseMenyooTrack(); return; }
-            if (action != "off" && Dx12Unavailable) { ShowMessage("Menyoo 需要 DirectX 12", Dx12Message()); return; }
+            if (action != "off" && action != "restore-world" && Dx12Unavailable) { ShowMessage("Menyoo 需要 DirectX 12", Dx12Message()); return; }
             _packageBusy = _updateBusy = true;
             try
             {
@@ -1443,6 +1451,7 @@ namespace LarpZhLauncher
                         && (File.Exists(dll) || File.Exists(dll + ".disabled")))
                     {
                         if (!File.Exists(dll)) Menyoo.Switch(mods, true);
+                        GarageAddon.Sync(root);
                         ShowResult("Menyoo DX12", track.Project + " 已启用最新单人版 " + package.Tag + "，游戏内按 F7 打开。");
                         return;
                     }
@@ -1458,7 +1467,9 @@ namespace LarpZhLauncher
                         finally { if (File.Exists(zip)) File.Delete(zip); }
                     });
                 }
+                else if (action == "park-world" || action == "restore-world") Menyoo.SetWorldSmithParked(mods, action == "park-world");
                 else Menyoo.Switch(mods, action == "on");
+                if (action != "off") GarageAddon.Sync(root);
                 MenyooOptions(id);
             }
             catch (Exception ex) { ShowResult("Menyoo DX12", ex.Message); }
@@ -1520,6 +1531,7 @@ namespace LarpZhLauncher
 
             _rows.Add(Row.Item("主机模拟", _seriesS ? "Xbox Series S（Enter 切到 X）" : "Xbox Series X（Enter 切到 S）", "series"));
             _rows.Add(Row.Line());
+            _rows.Add(Row.Item("键盘与手柄", "按键图示、改键与提示", "input"));
             _rows.Add(Row.Item("选择游戏目录", AppInfo.GameExe, "choose"));
             _rows.Add(Row.Item("恢复自动识别", "", "auto-path"));
             _rows.Add(Row.Item("重新定位兼容层", "bin\\larp.exe", "relocate"));
@@ -1678,18 +1690,19 @@ namespace LarpZhLauncher
                 _rows.Add(Row.Item("下载并重启", "", "dlg:launcher-install"));
                 _rows.Add(Row.Item("稍后再说", "", "dlg:cancel"));
             }
-            else if (dialog.Mode == "menyoo-tracks")
+            else if (dialog.Mode == "menyoo-tracks" || dialog.Mode == "input-tracks")
             {
                 foreach (string id in dialog.Items)
-                    _rows.Add(Row.Item(Tracks.ById(id).Project, "", "dlg:menyoo-track:" + id));
+                    _rows.Add(Row.Item(Tracks.ById(id).Project, "", (dialog.Mode=="input-tracks" ? "dlg:input-track:" : "dlg:menyoo-track:") + id));
                 _rows.Add(Row.Item("返回", "", "dlg:cancel"));
             }
             else if (dialog.Mode == "menyoo-options")
             {
-                if (!Dx12Unavailable)
+                if (!Dx12Unavailable && dialog.Path == null)
                     _rows.Add(Row.Item("安装或更新并启用", "原生 MOD 模式", "dlg:menyoo-install"));
                 foreach (string action in dialog.Items)
-                    _rows.Add(Row.Item(action == "on" ? "启用" : "停用", "使用已安装文件", "dlg:menyoo-" + action));
+                    _rows.Add(Row.Item(action == "park-world" ? "暂停独立 WorldSmith 以使用车库" : action == "restore-world" ? "恢复独立 WorldSmith" : action == "on" ? "启用" : "停用", "使用已安装文件", "dlg:menyoo-" + action));
+                _rows.Add(Row.Item("同步原生车库插件", "MOD / Hook", "dlg:garage-sync"));
                 _rows.Add(Row.Item("返回线路选择", "", "dlg:menyoo-back"));
             }
             else if (dialog.Mode == "assets")
@@ -1866,6 +1879,7 @@ namespace LarpZhLauncher
             _rows.Add(Row.Info("汉化 / 整合", AppInfo.Author));
             _rows.Add(Row.Info("资源网盘", AppInfo.NetDiskText));
             _rows.Add(Row.Info("上游项目", "github.com/larpcity/larp"));
+            _rows.Add(Row.Info("车库功能", "worldsmith by worldsmithh"));
             _rows.Add(Row.Info("许可", "GPL-3.0-or-later"));
             _rows.Add(Row.Info("版本", "v" + AppInfo.Version + "（界面与游戏内 F10 菜单同款）"));
             _rows.Add(Row.Hint("本程序不含任何游戏文件   Esc 返回"));
@@ -2015,6 +2029,7 @@ namespace LarpZhLauncher
                     string destination = Path.GetFullPath(Path.Combine(targetDir, name.Replace('/', '\\')));
                     if (!destination.StartsWith(Path.GetFullPath(targetDir).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("ZIP 路径越界");
+                    if (InputProfile.PreserveOnUpdate(name,destination)) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(destination));
                     entry.ExtractToFile(destination, true);
                     count++;
@@ -2090,6 +2105,7 @@ namespace LarpZhLauncher
             else
             {
                 count = ExtractSmart(file, target);
+                GarageAddon.Sync(target);
                 File.WriteAllText(Path.Combine(target, ".gbt-track"), track.Id);
             }
             try { File.Delete(file); } catch { }
@@ -2562,6 +2578,13 @@ namespace LarpZhLauncher
                     if (_process != null || _updateBusy) { ShowMessage("启动器更新", "请等待运行中的任务或游戏结束。"); break; }
                     if (_launcherOffer != null) OfferLauncherUpdate(); else CheckLauncherSelfUpdate(true);
                     break;
+                case "input":
+                    if (_process != null || _updateBusy) { ShowMessage("按键设置","请先关闭游戏或等待更新完成。"); break; }
+                    var input = new DialogPage { Mode="input-tracks", Title="按键设置 · 选择线路" };
+                    foreach (var track in Tracks.All) if(track.Id!="trainer" && TrackInstalled(track)) input.Items.Add(track.Id);
+                    if(input.Items.Count==0) input.Body.Add("请先安装一条游戏线路。");
+                    OpenDialog(input);
+                    break;
                 case "menyoo": ChooseMenyooTrack(); break;
                 case "trainer": TrainerCommand(); break;
                 case "trainer-hotfix": TrainerHotfixCommand(); break;
@@ -2683,6 +2706,20 @@ namespace LarpZhLauncher
                 return;
             }
             if (code == "launcher-install") { ApplyLauncherUpdate(); return; }
+            if (code.StartsWith("input-track:")) {
+                var track=Tracks.ById(code.Substring("input-track:".Length));
+                if(!TrackInstalled(track)) { ShowMessage("按键设置","线路已移动。");return; }
+                try { using(var editor=new BindingEditor(TrackRoot(track),track.Project)) editor.ShowDialog(this); }
+                catch(Exception ex) { ShowMessage("按键设置",ex.Message); }
+                return;
+            }
+            if (code == "garage-sync") {
+                try {
+                    int n=GarageAddon.Sync(TrackRoot(Tracks.ById(_dialog.Purpose)));
+                    ShowResult("我的车库",n==0?"请先安装 Menyoo 单人版。":"车库插件已同步。请使用 Menyoo 3.6.1+，打开「插件 → 我的车库」。");
+                } catch(Exception ex) {ShowMessage("车库插件",ex.Message);}
+                return;
+            }
             if (code == "menyoo-back") { ChooseMenyooTrack(); return; }
             if (code.StartsWith("menyoo-track:")) { MenyooOptions(code.Substring("menyoo-track:".Length)); return; }
             if (code.StartsWith("menyoo-")) { ChangeMenyoo(code.Substring("menyoo-".Length), _dialog.Purpose); return; }
@@ -3717,7 +3754,9 @@ namespace LarpZhLauncher
                 return;
             }
 
-            LaunchPlan plan = LaunchPlan.Build(_larpRoot, _gameDir, seriesS);
+            LaunchPlan plan;
+            try { GarageAddon.Sync(_larpRoot); plan=LaunchPlan.Build(_larpRoot,_gameDir,seriesS); }
+            catch(Exception ex) { ShowMessage("启动前检查",ex.Message); return; }
             if (!plan.FrameRateValid)
             {
                 _log.Add("[提示] options.ini 的 frame_rate 不是 30/40/60，本次按 60 帧启动。");

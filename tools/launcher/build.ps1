@@ -82,15 +82,30 @@ $tracksText = ($tracksText -replace "`r`n", "`n") -replace "`n", "`r`n"
 Write-Host ('编译器：' + $csc) -ForegroundColor Gray
 Write-Host ('源码  ：' + $source) -ForegroundColor Gray
 
+$garage = Get-Item (Join-Path $here 'obj/GBTGarage.dll') -ErrorAction SilentlyContinue
+$garageInputs = Get-Item (Join-Path $here 'garage/menu.rs'), (Join-Path $here 'garage/build.py')
+if (-not $garage -or ($garageInputs | Where-Object LastWriteTimeUtc -gt $garage.LastWriteTimeUtc) -or -not (Test-Path (Join-Path $here 'obj/SDL3.dll'))) {
+    & python (Join-Path $here 'garage/build.py')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 $cscArgs = @(
     '/nologo',
     '/target:winexe',
-    '/platform:anycpu',
+    '/platform:x64',
     '/optimize+',
     '/codepage:65001',
     ('/win32icon:' + $icon),
     ('/resource:' + $qr + ',GBTGameQr'),
     ('/out:' + $out),
+    ('/resource:' + (Join-Path $here 'input/xbox.png') + ',PadDiagram'),
+    ('/resource:' + (Join-Path $here 'input/pad-license.txt') + ',PadLicense'),
+    ('/resource:' + (Join-Path $here 'obj/SDL3.dll') + ',InputSDL'),
+    ('/resource:' + (Join-Path $here 'obj/SDL-LICENSE.txt') + ',SDLLicense'),
+    ('/resource:' + (Join-Path $here 'obj/GBTGarage.dll') + ',GaragePlugin'),
+    ('/resource:' + (Join-Path $here 'garage/NOTICE.md') + ',GarageNotice'),
+    ('/resource:' + (Join-Path $here 'obj/garage-source/LICENSE') + ',GarageLicense'),
+    ('/resource:' + (Join-Path $here 'obj/menyoo-source/LICENSE') + ',GarageSdkLicense'),
+    '/r:System.Core.dll',
     '/r:System.dll',
     '/r:System.Drawing.dll',
     '/r:System.Windows.Forms.dll',
@@ -102,7 +117,12 @@ $cscArgs = @(
     $fontSource,
     $updaterSource,
     $tracksSource,
-    (Join-Path $here 'LauncherPackages.cs')
+    (Join-Path $here 'LauncherPackages.cs'),
+    (Join-Path $here 'input/InputProfile.cs'),
+    (Join-Path $here 'input/PadDevice.cs'),
+    (Join-Path $here 'input/InputDiagram.cs'),
+    (Join-Path $here 'input/BindingEditor.cs'),
+    (Join-Path $here 'garage/GarageAddon.cs')
 )
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) {

@@ -1,0 +1,158 @@
+// Run against the compiled release with Windows PowerShell (see test.ps1).
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+public static class TestControls
+{
+    const BindingFlags Flags =
+        BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+    static object Call(object target, string method, params object[] args)
+    {
+        Type t = target as Type ?? target.GetType();
+        return t.GetMethod(method, Flags).Invoke(target is Type ? null : target, args);
+    }
+    static T Field<T>(object target, string name)
+    {
+        return (T)target.GetType().GetField(name, Flags).GetValue(target);
+    }
+    static void Require(bool result, string check)
+    {
+        if (!result)
+            throw new Exception(check);
+    }
+    [DllImport("SDL3.dll")]
+    static extern uint SDL_AttachVirtualJoystick(byte[] desc);
+    [DllImport("SDL3.dll")]
+    static extern IntPtr SDL_GetJoystickFromID(uint id);
+    [DllImport("SDL3.dll")]
+    static extern byte SDL_SetJoystickVirtualButton(IntPtr joystick, int button, byte pressed);
+    [DllImport("SDL3.dll")]
+    static extern byte SDL_DetachVirtualJoystick(uint id);
+    [DllImport("SDL3.dll")]
+    static extern int SDL_AddGamepadMapping(string map);
+    [DllImport("SDL3.dll")]
+    static extern IntPtr SDL_OpenGamepad(uint id);
+    [DllImport("SDL3.dll")]
+    static extern byte SDL_GetGamepadButton(IntPtr pad, int button);
+    [DllImport("SDL3.dll")]
+    static extern void SDL_CloseGamepad(IntPtr pad);
+
+    public static void Run(string exe, string tmp)
+    {
+        var asm = Assembly.LoadFile(exe);
+        var garage = asm.GetType("LarpZhLauncher.GarageAddon", true);
+        var profile = asm.GetType("LarpZhLauncher.InputProfile", true);
+        var mods = Path.Combine(tmp, "mods");
+        var data = Path.Combine(mods, "menyooStuff");
+        Directory.CreateDirectory(data);
+        File.WriteAllText(Path.Combine(mods, "MenyooDX12.dll"), "fixture");
+        File.WriteAllText(Path.Combine(data, "names.json"), "{}");
+        File.WriteAllText(Path.Combine(data, "install_mode.txt"), "trainer");
+        Require((int)Call(garage, "Sync", tmp) == 1, "MOD detection");
+        var plugin = Path.Combine(data, "plugins", "GBTGarage.dll");
+        var original = File.GetLastWriteTimeUtc(plugin);
+        Call(garage, "Sync", tmp);
+        Require(original == File.GetLastWriteTimeUtc(plugin), "unnecessary rewrite");
+        File.WriteAllText(plugin, "old");
+        Call(garage, "Sync", tmp);
+        Require(new FileInfo(plugin).Length > 1024, "plugin repair");
+        var bin = Directory.CreateDirectory(Path.Combine(tmp, "bin")).FullName;
+        File.WriteAllText(Path.Combine(bin, "larp.exe"), "fixture");
+        File.WriteAllText(Path.Combine(tmp, ".gbt-track"), "nvidia");
+        File.Delete(Path.Combine(mods, "MenyooDX12.dll"));
+        Directory.Move(data, Path.Combine(bin, "menyooStuff"));
+        data = Path.Combine(bin, "menyooStuff");
+        File.Delete(Path.Combine(data, "plugins", "GBTGarage.dll"));
+        var proxy = Path.Combine(bin, "dxgi.dll");
+        File.WriteAllText(proxy, new string('a', 4096));
+        Require((int)Call(garage, "Sync", tmp) == 0, "third-party proxy");
+        File.AppendAllText(proxy, "MenyooDX12ProxyMarker");
+        Require((int)Call(garage, "Sync", tmp) == 1 && File.Exists(Path.Combine(data, "plugins", "GBTGarage.dll")),
+                "proxy repair");
+        File.WriteAllText(Path.Combine(data, "install_mode.txt"), "online");
+        Require((int)Call(garage, "Sync", tmp) == 0, "online detection");
+
+        var keys = Path.Combine(tmp, "controls.ini");
+        File.WriteAllText(keys, "move_up = W  # preserve me\r\nsensitivity = 0.8\r\n");
+        var editor = (Form)Activator.CreateInstance(asm.GetType("LarpZhLauncher.BindingEditor", true), Flags, null,
+                                                    new object[] { tmp, "Test" }, null);
+        using (editor)
+        {
+            editor.Opacity = 0;
+            editor.ShowInTaskbar = false;
+            editor.Show();
+            var grid = Field<DataGridView>(editor, "grid");
+            var tabs = Field<TabControl>(editor, "tabs");
+            grid.CurrentCell = grid.Rows[0].Cells[0];
+            Call(editor, "SetKey", "I");
+            Field<ComboBox>(editor, "prompts").SelectedIndex = 2;
+            Require((bool)Call(editor, "Save"), "save keyboard");
+            string saved = File.ReadAllText(keys);
+            Require(saved.Contains("move_up = I  # preserve me") && saved.Contains("sensitivity = 0.8"),
+                    "key round-trip");
+            using (var bitmap = new Bitmap(editor.Width, editor.Height))
+                editor.DrawToBitmap(bitmap, editor.ClientRectangle);
+            tabs.SelectedIndex = 1;
+            object reader = Field<object>(editor, "device");
+            Require(reader != null, "SDL init");
+            var desc = new byte[136];
+            desc[0] = 136;
+            desc[4] = 1;
+            desc[12] = 6;
+            desc[14] = 16;
+            uint id = SDL_AttachVirtualJoystick(desc);
+            Require(id != 0, "virtual device");
+            try
+            {
+                Call(editor, "Rescan");
+                Field<ComboBox>(editor, "devices").SelectedIndex = Field<List<uint>>(editor, "ids").IndexOf(id);
+                var guid = Field<string>(reader, "Guid");
+                Require(guid.Length == 32 && guid != "00000000000000000000000000000000", "device GUID");
+                grid.CurrentCell = grid.Rows[0].Cells[0];
+                Call(editor, "StartCapture");
+                Call(editor, "ApplyPadInput", new List<string>());
+                Require(SDL_SetJoystickVirtualButton(SDL_GetJoystickFromID(id), 2, 1) != 0, "press button");
+                var pressed = (List<string>)Call(reader, "Pressed");
+                Require(pressed.Contains("b2"), "physical poll");
+                Call(editor, "ApplyPadInput", pressed);
+                Require((bool)Call(editor, "Save"), "save controller");
+                string map = File.ReadAllText(Path.Combine(tmp, "gbt-gamepads.txt")).Trim();
+                Require(map.StartsWith(guid + ",") && map.Contains(",a:b2,"), "mapping round-trip");
+                Require(SDL_AddGamepadMapping(map) >= 0, "SDL accepts mapping");
+                var pad = SDL_OpenGamepad(id);
+                Require(pad != IntPtr.Zero, "open remapped device");
+                try
+                {
+                    Call(reader, "Pressed");
+                    Require(SDL_GetGamepadButton(pad, 0) != 0, "game receives A from button 2");
+                }
+                finally
+                {
+                    SDL_CloseGamepad(pad);
+                }
+                Call(editor, "Rescan");
+                Field<ComboBox>(editor, "devices").SelectedIndex = Field<List<uint>>(editor, "ids").IndexOf(id);
+                Require(Convert.ToString(grid.Rows[0].Cells[1].Value) == "b2", "editor reload");
+                using (var bitmap = new Bitmap(editor.Width, editor.Height))
+                    editor.DrawToBitmap(bitmap, editor.ClientRectangle);
+                var env = new Dictionary<string, string>();
+                Call(profile, "EnvironmentFor", tmp, env);
+                Require(env["LARP_PROMPTS"] == "xbox" && env["SDL_GAMECONTROLLERCONFIG"].Contains(map) &&
+                            env["LARP_CONTROLS_INI"] == keys,
+                        "launch environment");
+            }
+            finally
+            {
+                SDL_DetachVirtualJoystick(id);
+                editor.Close();
+            }
+        }
+    }
+}

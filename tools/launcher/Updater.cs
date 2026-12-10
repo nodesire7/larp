@@ -738,7 +738,10 @@ namespace LarpZhLauncher
                     string relative = entry.FullName.Substring(prefix.Length).Replace('/', '\\');
                     if (relative.Length == 0) continue;
 
-                    string destination = Path.Combine(larpRoot, relative);
+                    string destination = Path.GetFullPath(Path.Combine(larpRoot, relative));
+                    if (!destination.StartsWith(Path.GetFullPath(larpRoot).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("ZIP 路径越界");
+                    if (InputProfile.PreserveOnUpdate(relative, destination)) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(destination));
                     entry.ExtractToFile(destination, true);
                     extracted++;
@@ -747,6 +750,7 @@ namespace LarpZhLauncher
                 notes.Append("已更新 ").Append(extracted).Append(" 个文件。");
                 if (expected.Length > 0) notes.Append("\nlarp.exe 校验通过：").Append(actual.Substring(0, 16)).Append("…");
             }
+            GarageAddon.Sync(larpRoot);
             return notes.ToString();
         }
 

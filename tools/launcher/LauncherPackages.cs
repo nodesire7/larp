@@ -60,7 +60,15 @@ namespace LarpZhLauncher
 
         public static string WorldSmithPath(string mods)
         {
-            return Path.Combine(mods, File.Exists(Path.Combine(mods, Dll)) ? Parked : "worldsmith.dll");
+            return Path.Combine(mods, File.Exists(Path.Combine(mods, Dll)) || File.Exists(Path.Combine(mods,Parked)) ? Parked : "worldsmith.dll");
+        }
+
+        public static bool WorldSmithParked(string mods) { return File.Exists(Path.Combine(mods,Parked)); }
+
+        public static void SetWorldSmithParked(string mods, bool park)
+        {
+            using (LockMods(mods))
+                File.Move(Path.Combine(mods, park ? "worldsmith.dll" : Parked), Path.Combine(mods, park ? Parked : "worldsmith.dll"));
         }
 
         // Switching only touches the selected track's two known DLLs.
@@ -136,6 +144,7 @@ namespace LarpZhLauncher
                     string data = Path.Combine(payload, "menyooStuff");
                     File.WriteAllText(Path.Combine(data, "version.txt"), tag);
                     File.WriteAllText(Path.Combine(data, "install_mode.txt"), "trainer");
+                    GarageAddon.Stage(data);
                     foreach (string file in Directory.GetFiles(data, "*", SearchOption.AllDirectories))
                     {
                         string relative = file.Substring(data.Length + 1);
@@ -173,7 +182,7 @@ namespace LarpZhLauncher
 
         static bool IsBundledData(string path)
         {
-            return path == "names.json" || path == "version.txt" || path == "install_mode.txt" ||
+            return GarageAddon.IsAddonFile(path) || path == "names.json" || path == "version.txt" || path == "install_mode.txt" ||
                 path.StartsWith(@"Cards\", StringComparison.OrdinalIgnoreCase);
         }
 
