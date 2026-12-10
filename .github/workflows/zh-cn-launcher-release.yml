@@ -26,20 +26,20 @@ jobs:
           & powershell -NoProfile -STA -ExecutionPolicy Bypass -File tools/launcher/test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Get-ChildItem tools/launcher/bin/*.exe | Select-Object -First 1
-          if (-not $exe -or $exe.VersionInfo.FileVersion -ne '2.3.3.0') { throw 'Unexpected launcher version' }
+          if (-not $exe -or $exe.VersionInfo.FileVersion -ne '2.3.4.0') { throw 'Unexpected launcher version' }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $exe.FullName dist/GTA6-Launcher-v2.3.3.exe
-          (Get-FileHash dist/GTA6-Launcher-v2.3.3.exe -Algorithm SHA256).Hash + '  GTA6-Launcher-v2.3.3.exe' | Set-Content dist/SHA256SUMS.txt -Encoding ASCII
+          Copy-Item $exe.FullName dist/GTA6-Launcher-v2.3.4.exe
+          (Get-FileHash dist/GTA6-Launcher-v2.3.4.exe -Algorithm SHA256).Hash + '  GTA6-Launcher-v2.3.4.exe' | Set-Content dist/SHA256SUMS.txt -Encoding ASCII
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: GTA6-Launcher-v2.3.3
+          name: GTA6-Launcher-v2.3.4
           path: dist/*
       - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.LAUNCHER_RELEASE_TOKEN || github.token }}
         run: |
-          gh release view v2.3.3 --repo $env:GITHUB_REPOSITORY
-          if ($LASTEXITCODE -eq 0) { Write-Host 'v2.3.3 already published; keeping the existing release'; exit 0 }
-          gh release create v2.3.3 dist/GTA6-Launcher-v2.3.3.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title 'GTA6 中文启动器 v2.3.3' --notes 'Menyoo 车库插件 1.1.0 可查看活动个人载具和已停放车辆，选择目标车库保存或移车，并将当前车辆登记为手机个人载具。'
+          gh release view v2.3.4 --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -eq 0) { Write-Host 'v2.3.4 already published; keeping the existing release'; exit 0 }
+          gh release create v2.3.4 dist/GTA6-Launcher-v2.3.4.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --title 'GTA6 中文启动器 v2.3.4' --notes 'Menyoo 车库插件 1.2.0 在原菜单中列出车辆，选择车名即可召唤，选择车库名即可存车。'
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed. Check repository release permissions or configure LAUNCHER_RELEASE_TOKEN with Contents: Read and write.' }

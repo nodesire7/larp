@@ -38,35 +38,31 @@ def check(lib, mode, version):
     bind(0, None, (u32, text), lambda level, msg: None)
     bind(1, None, (text, text, text), lambda title, subtitle, msg: messages.append(msg.decode()))
     bind(2, word, (), lambda: 0)
+    bind(6, word, (), lambda: 0)
     bind(7, word, (), lambda: 0)
     bind(10, u32, (text, text), lambda label, desc: 1)
     bind(11, u32, (u32, text, text, pointer, word), add_action)
     bind(32, word, (pointer, word), capabilities)
-    bind(22, None, (c.c_int,c.c_int,c.c_int,c.c_int,u32), lambda *args: None)
-    drawn = []
-    bind(23, None, (c.c_int,c.c_int,text,u32), lambda x,y,t,color: drawn.append(t.decode()))
+    children = []
+    def child(parent, name, desc):
+        children.append((parent, name.decode()))
+        return 2
+    bind(14, u32, (u32, text, text), child)
     info = Info()
     result = lib.menyoo_plugin_init(c.byref(host), c.byref(info))
     if mode == "online" or version == 4:
         assert result != 0 and not actions
         return
-    assert result == 0 and info.name.decode() == "我的车库" and len(labels) == 8 and info.release == b"1.1.0"
-    assert "设为自己的车（手机叫车）" in labels and "召唤选中的车辆" in labels
-    for label, (fn, user) in zip(labels, actions):
+    assert result == 0 and info.name.decode() == "我的车库" and info.release == b"1.2.0"
+    assert children == [(1,"保存到车库")] and labels == ["设为自己的车","刷新车辆"]
+    for fn, user in actions:
         messages.clear()
         fn(user)
-        if label == "收起车辆列表":
-            drawn.clear()
-            lib.menyoo_plugin_tick()
-            assert not drawn
-            continue
         for _ in range(100):
             lib.menyoo_plugin_tick()
             if messages:
                 break
             time.sleep(.01)
-        if label == "查看或刷新车辆列表":
-            assert "请先载入单人游戏" in drawn
         assert messages == ["请先载入单人游戏"], messages
     lib.menyoo_plugin_shutdown()
 

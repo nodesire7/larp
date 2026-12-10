@@ -35,7 +35,7 @@ pub struct Car {
     pub item: Item,
     pub active: bool,
     pub parked: bool,
-    pub label: String,
+    pub name: String,
 }
 pub struct Roster {
     pub garages: Vec<Destination>,
@@ -69,11 +69,6 @@ impl Roster {
         for item in garage::cars(all) {
             let place = garages.iter().find(|d| d.place.item == item.parent);
             let active = storage.is_some_and(|s| s.ptr == item.parent);
-            let location = place.map(|d| d.label.as_str()).unwrap_or(if active {
-                "活动个人载具"
-            } else {
-                "其他车辆记录"
-            });
             let name = MODELS
                 .get(&item.hash)
                 .map(|s| s.to_string())
@@ -82,17 +77,21 @@ impl Roster {
                 item,
                 active,
                 parked: place.is_some(),
-                label: format!("{name} · {location}"),
+                name,
             });
         }
-        cars.sort_by(|a, b| a.label.cmp(&b.label).then(a.item.key.cmp(&b.item.key)));
+        cars.sort_by(|a, b| a.name.cmp(&b.name).then(a.item.key.cmp(&b.item.key)));
         Self { garages, cars }
     }
-    pub fn target(&self, selected: Option<Key>) -> Option<&Destination> {
-        match self.garages.as_slice() {
-            [only] if selected.is_none() => Some(only),
-            garages => garages.iter().find(|d| Some(d.key) == selected),
-        }
+    pub fn garage(&self, key: Key, property: u32) -> Option<&Destination> {
+        self.garages
+            .iter()
+            .find(|d| d.key == key && d.place.property == property)
+    }
+    pub fn car(&self, key: Key, model: u32) -> Option<&Car> {
+        self.cars
+            .iter()
+            .find(|c| c.item.key == key && c.item.hash == model)
     }
 }
 
@@ -117,13 +116,16 @@ mod tests {
         ];
         let active_only = Roster::read(&items);
         assert_eq!(active_only.cars.len(), 1);
-        assert!(active_only.cars[0].label.contains("活动个人载具"));
+        assert!(active_only.cars[0].active);
         items.extend([
             item(3, 0, 17, 0),
             item(4, 3, 1, 0),
             item(5, 4, garage::joaat("garage_01"), 0),
         ]);
-        assert_eq!(Roster::read(&items).target(None).unwrap().free, Some(0));
+        assert_eq!(
+            Roster::read(&items).garage([5; 16], 17).unwrap().free,
+            Some(0)
+        );
         items.push(item(6, 5, 124, slot));
         let roster = Roster::read(&items);
         assert_eq!(roster.cars.len(), 2);
@@ -133,11 +135,12 @@ mod tests {
                 .iter()
                 .any(|c| c.parked && c.item.key == [6; 16])
         );
-        assert!(roster.target(None).unwrap().free.is_none());
+        assert!(roster.garage([5; 16], 17).unwrap().free.is_none());
         items.push(item(7, 4, garage::joaat("garage_02"), 0));
         let roster = Roster::read(&items);
-        assert!(roster.target(None).is_none());
-        assert_eq!(roster.target(Some([7; 16])).unwrap().free, Some(1));
-        assert!(roster.target(Some([8; 16])).is_none());
+        assert!(roster.car([2; 16], 124).is_none());
+        assert!(roster.car([2; 16], 123).unwrap().active);
+        assert_eq!(roster.garage([7; 16], 17).unwrap().free, Some(1));
+        assert!(roster.garage([8; 16], 17).is_none());
     }
 }
