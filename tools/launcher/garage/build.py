@@ -46,8 +46,9 @@ def main():
     sdk=snapshot("https://github.com/joeplenty/menyoo-dx12.git",SDK,"menyoo-source",args.menyoo)
     with fetch("https://github.com/nodesire7/larp/releases/download/worldsmith-hotfix-2026.12.09/worldsmith-hotfix.zip",
                "e4b8264949a28d107ff3c01f5a7fc021dc113dc35bf8d0a73585d5195a14930c","garage-data.zip") as archive:
-        entry=next(i for i in archive.namelist() if Path(i).name=="vehicle-names.txt")
-        (ws/"core/src/vehicle-names.txt").write_bytes(archive.read(entry))
+        for name in ["vehicle-names.txt", "property-names.tsv"]:
+            entry = next(i for i in archive.namelist() if Path(i).name == name)
+            (ws/"core/src"/name).write_bytes(archive.read(entry))
     # Expose only the garage menu. The independent trainer's ws_start and UI are never started.
     with (ws/"core/src/locate.rs").open("a",encoding="utf-8") as f:
         f.write("\npub(crate) fn verified_host(base: u64) -> Option<Game> { identify(base).map(|build| Game { base, build }) }\n")
@@ -56,9 +57,12 @@ def main():
         'pub fn data_text(name: &str) -> Option<String> {\n    if name == "vehicle-names.txt" { return Some(include_str!("vehicle-names.txt").to_owned()); }')
     props.write_text(src,encoding="utf-8")
     shutil.copyfile(HERE/"menu.rs", ws/"core/src/gbt_garage.rs")
+    shutil.copyfile(HERE/"roster.rs", ws/"core/src/gbt_roster.rs")
+    garage = ws/"core/src/garage.rs"
+    garage.write_text(garage.read_text(encoding="utf-8").replace("fn shown_spots(", "pub(crate) fn shown_spots("), encoding="utf-8")
     lib=ws/"core/src/lib.rs"
     lib.write_text(lib.read_text(encoding="utf-8").replace("#[unsafe(no_mangle)]", ""),encoding="utf-8")
-    with (ws/"core/src/lib.rs").open("a",encoding="utf-8") as f: f.write("\nmod gbt_garage;\n")
+    with (ws/"core/src/lib.rs").open("a",encoding="utf-8") as f: f.write("\nmod gbt_garage;\nmod gbt_roster;\n")
     with (ws/"core/Cargo.toml").open("a",encoding="utf-8") as f:
         f.write('\n[dependencies.menyoo-plugin-sdk]\npath = "'+(sdk/"crates/menyoo-plugin-sdk").as_posix()+'"\n')
     # Keep the upstream dependency lock; add only the pinned local SDK.
@@ -67,6 +71,7 @@ def main():
         'name = "worldsmith-core"\nversion = "0.1.0"\ndependencies = [\n "menyoo-plugin-sdk",')
     lock.write_text(src+'\n[[package]]\nname = "menyoo-plugin-sdk"\nversion = "0.1.0"\n',encoding="utf-8")
     subprocess.run(["cargo","+1.99.1-x86_64-pc-windows-msvc","build","--locked","--release","-p","worldsmith-core","--target","x86_64-pc-windows-msvc"],cwd=ws,check=True)
+    subprocess.run(["cargo","+1.99.1-x86_64-pc-windows-msvc","test","--locked","--release","-p","worldsmith-core","--target","x86_64-pc-windows-msvc","--lib","gbt_"],cwd=ws,check=True)
     shutil.copyfile(ws/"target/x86_64-pc-windows-msvc/release/worldsmith_core.dll",BIN/"GBTGarage.dll")
     with fetch("https://github.com/libsdl-org/SDL/releases/download/release-3.2.28/SDL3-3.2.28-win32-x64.zip",
                "fb620c8a98f66ac46a9c9a4ea486c53eae82c5bbe1625cf55e87fd96e7a00d04","sdl.zip") as archive:

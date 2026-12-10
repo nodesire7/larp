@@ -83,7 +83,7 @@ Write-Host ('编译器：' + $csc) -ForegroundColor Gray
 Write-Host ('源码  ：' + $source) -ForegroundColor Gray
 
 $garage = Get-Item (Join-Path $here 'obj/GBTGarage.dll') -ErrorAction SilentlyContinue
-$garageInputs = Get-Item (Join-Path $here 'garage/menu.rs'), (Join-Path $here 'garage/build.py')
+$garageInputs = Get-Item (Join-Path $here 'garage/menu.rs'), (Join-Path $here 'garage/roster.rs'), (Join-Path $here 'garage/build.py')
 if (-not $garage -or ($garageInputs | Where-Object LastWriteTimeUtc -gt $garage.LastWriteTimeUtc) -or -not (Test-Path (Join-Path $here 'obj/SDL3.dll'))) {
     & python (Join-Path $here 'garage/build.py')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

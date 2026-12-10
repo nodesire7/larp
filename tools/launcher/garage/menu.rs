@@ -1,20 +1,27 @@
 // Native garage operations: worldsmith by worldsmithh and the worldsmith contributors (GPL-3.0-or-later).
+use crate::gbt_roster::{Key, Roster};
 use crate::{game, gamethread, garage, lang, locate, scriptthread, spawn};
 use menyoo_plugin_sdk::{PluginContext, define_menyoo_plugin};
 use std::sync::{Mutex, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 enum Action {
     Park(u64),
     Claim(u64),
     Refresh,
+    Background,
+    Destination,
     Prev,
     Next,
     Call,
 }
 struct Worker {
     tx: mpsc::SyncSender<(u64, Action)>,
-    result: mpsc::Receiver<String>,
+    result: mpsc::Receiver<(String, Vec<String>, bool)>,
+    visible: bool,
+    lines: Vec<String>,
+    next_refresh: Instant,
     thread: JoinHandle<()>,
 }
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
@@ -28,109 +35,244 @@ fn dispatch(ctx: PluginContext, action: Action) {
 }
 
 struct GarageMenu {
-    cars: Vec<([u8; 16], String)>,
-    index: usize,
+    selected: Option<Key>,
+    destination: Option<Key>,
     owner: u64,
+    lines: Vec<String>,
 }
 impl GarageMenu {
-    fn refresh(&mut self, g: &locate::Game, ped: u64) {
-        let old = self.cars.get(self.index).map(|c| c.0);
-        let all = garage::items(g, ped);
-        let garages = garage::garages(&all);
-        let names = include_str!("vehicle-names.txt");
-        self.cars = garage::cars(&all)
-            .into_iter()
-            .filter_map(|car| {
-                let place = garages.iter().find(|p| p.item == car.parent)?;
-                let name = names.lines().map(str::trim).find(|n| {
-                    garage::joaat(&format!("vehiclespec_{n}_base_spec_item")) == car.hash
-                });
-                let label = format!(
-                    "{} · 车库 {:08X}",
-                    name.map(str::to_owned)
-                        .unwrap_or_else(|| format!("{:08X}", car.hash)),
-                    place.property
-                );
-                Some((car.key, label))
-            })
-            .collect();
-        self.cars.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-        self.index = self.cars.iter().position(|c| Some(c.0) == old).unwrap_or(0);
-        self.owner = ped;
+    fn show(&mut self, roster: &Roster) {
+        let ix = roster
+            .cars
+            .iter()
+            .position(|c| Some(c.item.key) == self.selected)
+            .unwrap_or(0);
+        self.selected = roster.cars.get(ix).map(|c| c.item.key);
+        let target = roster.target(self.destination);
+        self.lines = vec![
+            format!("我的车辆（{}）", roster.cars.len()),
+            match target {
+                Some(d) => format!(
+                    "存入：{} · {}",
+                    d.label,
+                    if d.free.is_some() {
+                        "有空位"
+                    } else {
+                        "已满"
+                    }
+                ),
+                None if roster.garages.is_empty() => "当前存档没有可识别的原生车库".into(),
+                None => "存入：请用「切换目标车库」选择".into(),
+            },
+        ];
+        for (n, c) in roster.cars.iter().enumerate().skip(ix / 7 * 7).take(7) {
+            self.lines.push(format!(
+                "{} {}. {}",
+                if n == ix { "▶" } else { " " },
+                n + 1,
+                c.label
+            ));
+        }
     }
 
     fn run(&mut self, g: &locate::Game, action: Action) -> Result<String, String> {
-        let ped = game::player_ped(g).map_err(|_| "请先进入单人存档".to_string())?;
-        if self.owner != ped {
-            self.refresh(g, ped);
-            if matches!(action, Action::Call) {
-                return Err("当前角色已变化，请重新选择车辆".into());
-            }
+        self.lines.clear();
+        let ped = game::player_ped(g).map_err(|_| "请先进入单人存档")?;
+        let old = self.selected;
+        let changed = self.owner != ped;
+        if changed {
+            self.selected = None;
+            self.destination = None;
+            self.owner = ped;
         }
+        let all = garage::items(g, ped);
+        if all.is_empty() {
+            return Err("尚未读到角色物品栏，请等存档载入后刷新".into());
+        }
+        let roster = Roster::read(&all);
+        self.show(&roster);
         match action {
-            Action::Park(v) | Action::Claim(v) => {
-                if v == 0 || !spawn::is_live_vehicle(g, v) {
-                    return Err("请先坐进要存入车库的车辆".into());
-                }
-                let serial = garage::car_serial(g, v);
-                let all = garage::items(g, ped);
-                let existing = garage::cars(&all)
-                    .into_iter()
-                    .find(|c| serial != 0 && crate::mem::read::<u32>(c.ptr + 0x5c) == Some(serial));
-                let result = if matches!(action, Action::Park(_)) {
-                    if existing.is_some() {
-                        return Err("这辆车已经登记在个人车辆记录中".into());
-                    }
-                    garage::make_mine(g, ped, v)?;
-                    "已将当前车辆存入游戏原生车库。".to_owned()
-                } else if let Some(car) = existing {
-                    if !garage::garages(&all).iter().any(|p| p.item == car.parent) {
-                        return Err("这辆车已经登记为个人载具".into());
-                    }
-                    garage::make_item_active(g, ped, car.ptr, v)?;
-                    "已将这辆车库车辆设为手机个人载具。".to_owned()
-                } else {
-                    garage::make_active(g, ped, v)?
-                };
-                self.refresh(g, ped);
-                return Ok(result);
+            Action::Refresh | Action::Background => {
+                return Ok(format!("已读取 {} 辆车", roster.cars.len()));
             }
-            Action::Refresh => self.refresh(g, ped),
+            Action::Destination => {
+                let count = roster.garages.len();
+                if count == 0 {
+                    return Err("当前角色没有可选车库".into());
+                }
+                let next = roster
+                    .garages
+                    .iter()
+                    .position(|d| Some(d.key) == self.destination)
+                    .map_or(0, |i| (i + 1) % count);
+                self.destination = Some(roster.garages[next].key);
+                self.show(&roster);
+                return Ok(self.lines[1].clone());
+            }
             Action::Prev | Action::Next => {
-                if self.cars.is_empty() {
-                    self.refresh(g, ped);
+                let n = roster.cars.len();
+                if n == 0 {
+                    return Err("当前存档没有车辆记录".into());
                 }
-                let n = self.cars.len();
-                if n > 0 {
-                    self.index = (self.index
-                        + if matches!(action, Action::Next) {
-                            1
-                        } else {
-                            n - 1
-                        })
-                        % n;
-                }
+                let i = roster
+                    .cars
+                    .iter()
+                    .position(|c| Some(c.item.key) == self.selected)
+                    .unwrap_or(0);
+                let i = (i + if matches!(action, Action::Next) {
+                    1
+                } else {
+                    n - 1
+                }) % n;
+                self.selected = Some(roster.cars[i].item.key);
+                self.show(&roster);
+                return Ok(roster.cars[i].label.clone());
             }
             Action::Call => {
-                let key = self.cars.get(self.index).ok_or("请先刷新并选择一辆车")?.0;
-                let all = garage::items(g, ped);
-                let garages = garage::garages(&all);
-                let car = garage::cars(&all)
-                    .into_iter()
-                    .find(|c| c.key == key && garages.iter().any(|p| p.item == c.parent))
-                    .ok_or("车位已变化，请刷新列表")?;
-                let result = garage::call_car(g, ped, car.ptr)?;
-                self.refresh(g, ped);
-                return Ok(result);
+                let car = roster
+                    .cars
+                    .iter()
+                    .find(|c| Some(c.item.key) == old && !changed)
+                    .ok_or("请查看车辆列表后，再召唤选中的车辆")?;
+                if car.active {
+                    return Ok("该车已登记为活动个人载具，请使用对应角色的游戏手机叫车".into());
+                }
+                if !car.parked {
+                    return Err("这条车辆记录没有可召回的车位".into());
+                }
+                let message = garage::call_car(g, ped, car.item.ptr)?;
+                self.reload(g, ped);
+                return Ok(message);
+            }
+            Action::Park(v) | Action::Claim(v) => {
+                // Some Menyoo hosts do not report the occupied vehicle during a menu callback.
+                let v = if v == 0 {
+                    let (vehicle, seated) = crate::menu::carried(g, ped);
+                    if !seated {
+                        return Err("请先坐进目标车辆".into());
+                    }
+                    vehicle
+                } else {
+                    v
+                };
+                if !spawn::is_live_vehicle(g, v) {
+                    return Err("请先坐进目标车辆".into());
+                }
+                let owner =
+                    garage::character(g).ok_or("未能识别当前角色，请在单人自由行动时重试")?;
+                let linked = garage::linked_item(g, v);
+                let serial = garage::car_serial(g, v);
+                let existing = roster
+                    .cars
+                    .iter()
+                    .find(|c| {
+                        linked.is_some() && crate::mem::read::<Key>(c.item.ptr + 0x20) == linked
+                    })
+                    .or_else(|| {
+                        roster.cars.iter().find(|c| {
+                            serial != 0
+                                && crate::mem::read::<u32>(c.item.ptr + 0x5c) == Some(serial)
+                        })
+                    });
+                if let Some(c) = existing {
+                    if c.active && crate::mem::read::<u32>(c.item.ptr + 0x58) != Some(owner) {
+                        return Err("这是另一位角色的活动个人载具".into());
+                    }
+                    if !c.parked && !c.active {
+                        return Err("当前车辆的归属位置尚未识别".into());
+                    }
+                }
+                let message = if matches!(action, Action::Park(_)) {
+                    let dest = roster
+                        .target(self.destination)
+                        .ok_or("请先使用「切换目标车库」选择已拥有的车库")?;
+                    if existing.is_some_and(|c| c.item.parent == dest.place.item) {
+                        return Ok(format!("这辆车已经停在 {}", dest.label));
+                    }
+                    let spot = dest
+                        .free
+                        .ok_or_else(|| format!("{} 已满，请选择有空位的车库", dest.label))?;
+                    let ptr = match existing {
+                        Some(c) => garage::move_car(
+                            g,
+                            ped,
+                            c.item.ptr,
+                            dest.place.item,
+                            spot,
+                            dest.place.property,
+                        )?,
+                        None => {
+                            garage::park_world_car(
+                                g,
+                                ped,
+                                v,
+                                dest.place.item,
+                                dest.place.property,
+                                garage::joaat(&format!("slotid_vehicle_{spot}")),
+                                owner,
+                            )?
+                            .0
+                        }
+                    };
+                    let after = garage::items(g, ped);
+                    let written = after
+                        .iter()
+                        .find(|i| {
+                            i.ptr == ptr
+                                && i.parent == dest.place.item
+                                && i.slot == garage::joaat(&format!("slotid_vehicle_{spot}"))
+                        })
+                        .ok_or("未确认车辆已入库，请刷新查看")?;
+                    self.selected = Some(written.key);
+                    format!(
+                        "已存入 {}（车位 {}）。请在游戏里保存进度。",
+                        dest.label, spot
+                    )
+                } else {
+                    match existing {
+                        Some(c) if c.active => {
+                            self.selected = Some(c.item.key);
+                        }
+                        Some(c) => {
+                            garage::make_item_active(g, ped, c.item.ptr, v)?;
+                        }
+                        None => {
+                            garage::make_active(g, ped, v)?;
+                        }
+                    }
+                    let after = Roster::read(&garage::items(g, ped));
+                    let live_key = garage::linked_item(g, v);
+                    let car = after
+                        .cars
+                        .iter()
+                        .find(|c| {
+                            c.active
+                                && crate::mem::read::<u32>(c.item.ptr + 0x58) == Some(owner)
+                                && ((live_key.is_some()
+                                    && crate::mem::read::<Key>(c.item.ptr + 0x20) == live_key)
+                                    || (serial != 0
+                                        && crate::mem::read::<u32>(c.item.ptr + 0x5c)
+                                            == Some(serial)))
+                        })
+                        .ok_or("未确认个人载具登记，请刷新列表后检查")?;
+                    self.selected = Some(car.item.key);
+                    "已确认为当前角色的个人载具，可用游戏手机叫车。".into()
+                };
+                self.reload(g, ped);
+                Ok(message)
             }
         }
-        Ok(self
-            .cars
-            .get(self.index)
-            .map(|c| format!("{}/{}  {}", self.index + 1, self.cars.len(), c.1))
-            .unwrap_or_else(|| "当前角色车库中没有已停放的车辆".into()))
+    }
+    fn reload(&mut self, g: &locate::Game, ped: u64) {
+        let all = garage::items(g, ped);
+        if all.is_empty() {
+            self.lines.clear();
+        } else {
+            self.show(&Roster::read(&all));
+        }
     }
 }
+
 fn init(ctx: PluginContext) -> Result<(), String> {
     if !ctx.has_v5() {
         return Err("车库需要 Menyoo 插件接口 v5".into());
@@ -147,14 +289,20 @@ fn init(ctx: PluginContext) -> Result<(), String> {
     let worker = thread::spawn(move || {
         let mut attached = None;
         let mut state = GarageMenu {
-            cars: vec![],
-            index: 0,
+            selected: None,
+            destination: None,
+            lines: vec![],
             owner: 0,
         };
         lang::set_code("zh-CN");
         for (base, action) in rx {
+            let quiet = matches!(action, Action::Background);
+            let error = |msg: &str| notify.send((msg.to_owned(), vec![msg.to_owned()], quiet));
             if base == 0 {
-                let _ = notify.send("请先载入单人游戏".into());
+                state.selected = None;
+                state.destination = None;
+                state.owner = 0;
+                let _ = error("请先载入单人游戏");
                 continue;
             }
             if attached.is_none() {
@@ -167,11 +315,11 @@ fn init(ctx: PluginContext) -> Result<(), String> {
                     )
                     .is_null()
                 } {
-                    let _ = notify.send("请先停用独立版 WorldSmith 并重启游戏".into());
+                    let _ = error("请先停用独立版 WorldSmith 并重启游戏");
                     continue;
                 }
                 let Some(g) = locate::verified_host(base) else {
-                    let _ = notify.send("未识别受支持的游戏版本或尚未进入游戏".into());
+                    let _ = error("未识别受支持的游戏版本或尚未进入游戏");
                     continue;
                 };
                 gamethread::install(&g);
@@ -180,12 +328,12 @@ fn init(ctx: PluginContext) -> Result<(), String> {
             }
             if let Some(g) = &attached {
                 if g.base != base || ctx.game_base() != base {
-                    let _ = notify.send("游戏版本已切换，请重新载入插件".into());
+                    let _ = error("游戏版本已切换，请重新载入插件");
                     continue;
                 }
                 if let Action::Park(v) | Action::Claim(v) = action {
-                    if ctx.current_vehicle() != Some(v) {
-                        let _ = notify.send("请坐进目标车辆后再操作".into());
+                    if ctx.current_vehicle().unwrap_or(0) != v {
+                        let _ = error("请坐进目标车辆后再操作");
                         continue;
                     }
                 }
@@ -195,7 +343,7 @@ fn init(ctx: PluginContext) -> Result<(), String> {
                     Ok(Ok(v)) | Ok(Err(v)) => v,
                     Err(_) => "操作中断，请重新进入存档后再试".into(),
                 };
-                let _ = notify.send(message);
+                let _ = notify.send((message, state.lines.clone(), quiet));
             }
         }
         if attached.is_some() {
@@ -206,33 +354,48 @@ fn init(ctx: PluginContext) -> Result<(), String> {
     *WORKER.lock().unwrap() = Some(Worker {
         tx,
         result,
+        visible: false,
+        lines: vec![],
+        next_refresh: Instant::now(),
         thread: worker,
     });
     menu.on_action(
-        "将当前车辆存入原生车库",
-        "坐进车内，存入当前角色的空车位。要用游戏手机叫车，请设为个人载具。",
+        "保存到目标车库",
+        "坐进车内。有多个车库时先选择目标，已登记的车可移入空位。",
         move || dispatch(ctx, Action::Park(ctx.current_vehicle().unwrap_or(0))),
     );
     menu.on_action(
-        "设为手机个人载具",
+        "设为自己的车（手机叫车）",
         "认领当前车辆为活动私车，原活动车辆自动回库。",
         move || dispatch(ctx, Action::Claim(ctx.current_vehicle().unwrap_or(0))),
     );
     menu.on_action(
-        "查看车库车辆",
-        "从当前存档重新读取车位。",
-        move || dispatch(ctx, Action::Refresh),
+        "查看或刷新车辆列表",
+        "列出原生车位与活动个人载具。上一辆、下一辆切换高亮。",
+        move || {
+            if let Some(w) = WORKER.lock().unwrap().as_mut() {
+                w.visible = true;
+                w.next_refresh = Instant::now() + Duration::from_secs(8);
+            }
+            dispatch(ctx, Action::Refresh);
+        },
     );
     menu.on_action(
-        "上一辆",
-        "查看上一辆已停放车辆。",
-        move || dispatch(ctx, Action::Prev),
+        "切换目标车库",
+        "依次选择已拥有的车库。保存操作只使用所选车库的空位。",
+        move || dispatch(ctx, Action::Destination),
     );
-    menu.on_action(
-        "下一辆",
-        "查看下一辆已停放车辆。",
-        move || dispatch(ctx, Action::Next),
-    );
+    menu.on_action("收起车辆列表", "关闭车辆清单。", || {
+        if let Some(w) = WORKER.lock().unwrap().as_mut() {
+            w.visible = false;
+        }
+    });
+    menu.on_action("上一辆", "选中上一辆车。", move || {
+        dispatch(ctx, Action::Prev)
+    });
+    menu.on_action("下一辆", "选中下一辆车。", move || {
+        dispatch(ctx, Action::Next)
+    });
     menu.on_action(
         "召唤选中的车辆",
         "按原生车辆记录叫到身边，原活动车辆回库。",
@@ -241,9 +404,35 @@ fn init(ctx: PluginContext) -> Result<(), String> {
     Ok(())
 }
 fn tick(ctx: PluginContext) {
-    if let Some(w) = WORKER.lock().unwrap().as_ref() {
-        for text in w.result.try_iter() {
-            ctx.notify("我的车库", "", &text);
+    let mut guard = WORKER.lock().unwrap();
+    let Some(w) = guard.as_mut() else { return };
+    for (message, lines, quiet) in w.result.try_iter() {
+        w.lines = if lines.is_empty() {
+            vec![message.clone()]
+        } else {
+            lines
+        };
+        if !quiet {
+            ctx.log_info(&message);
+            ctx.notify("我的车库", "", &message);
+        }
+    }
+    if !w.visible {
+        return;
+    }
+    if Instant::now() >= w.next_refresh {
+        let _ = w.tx.try_send((ctx.game_base(), Action::Background));
+        w.next_refresh = Instant::now() + Duration::from_secs(8);
+    }
+    if !w.lines.is_empty() {
+        ctx.draw_overlay_rect(450, 32, 400, 18 + 25 * w.lines.len() as i32, 0x16191EEC);
+        for (i, line) in w.lines.iter().enumerate() {
+            let color = if line.starts_with('▶') {
+                0x63DAFFFF
+            } else {
+                0xFFFFFFFF
+            };
+            ctx.draw_overlay_text(462, 40 + 25 * i as i32, line, color);
         }
     }
 }
@@ -254,7 +443,7 @@ fn shutdown(_: PluginContext) {
     }
 }
 define_menyoo_plugin! {
-    name:"我的车库", version:"1.0.0", author:"A-FEI- · worldsmith by worldsmithh",
+    name:"我的车库", version:"1.1.0", author:"A-FEI- · worldsmith by worldsmithh",
     description:"原生车库与游戏手机叫车 · worldsmith by worldsmithh",
     init:init, tick:Some(tick), shutdown:Some(shutdown),
 }
